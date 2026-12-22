@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { HEROES } from './config';
+import { HEROES, MATCH } from './config';
 import { BTN, type Cmd } from './fighter';
 import { ITEMS, valueOf } from './items';
 import type { P2 } from './nav';
@@ -12,8 +12,8 @@ interface Foe { id: number; pos: THREE.Vector3; aim: THREE.Vector3; dist: number
 /** AI 调查员：和真人用同一套输入与规则行动——搜刮、交战、治疗、撤离 */
 export class Brain {
   private q = 0; private yaw = 0; private pitch = 0; private foe: Foe | null = null; private seen = 0; private lost = 99; private senseT = Math.random() * 0.2; private planT = 0; private path: P2[] = []; private goal: P2 | null = null; private box: Box | null = null; private boxT = 0; private done = new Set<number>(); private lootT = 0;
-  private strafe = 1; private strafeT = 0; private err = new THREE.Vector2(); private errT = 0; private bits = 0; private stuckT = 0; private stuckP = new THREE.Vector3(); private side = 0; private leaving = false; private altHold = 0; private altWait = 1; private readonly greed: number; private readonly chase: number;
-  constructor(private room: Room, private me: Agent, private diff: number) { this.greed = 2000 + Math.random() * 4500; this.chase = 2 + Math.random() * 4; this.yaw = me.f.yaw; }
+  private strafe = 1; private strafeT = 0; private err = new THREE.Vector2(); private errT = 0; private bits = 0; private stuckT = 0; private stuckP = new THREE.Vector3(); private side = 0; private leaving = false; private altHold = 0; private altWait = 1; private readonly greed: number; private readonly patience: number; private readonly chase: number;
+  constructor(private room: Room, private me: Agent, private diff: number) { this.greed = 2000 + Math.random() * 6500; this.patience = Math.random() * 200; this.chase = 2 + Math.random() * 4; this.yaw = me.f.yaw; }
   private sense() {
     const me = this.me, eye = me.f.eye(), S = SKILL[this.diff]; let best: Foe | null = null, score = Infinity;
     const consider = (id: number, pos: THREE.Vector3, aim: THREE.Vector3, w: number, hidden: boolean, k: number, agent: boolean) => {
@@ -25,10 +25,11 @@ export class Brain {
   }
   private go(p: P2) { this.goal = p; this.path = this.room.world.nav.path(this.me.f.pos, p); }
   private plan() {
-    const me = this.me, room = this.room, f = me.f, value = valueOf(me.bag.map(i => i[1])), full = room.used(me) >= me.cap - 1; if (!this.leaving && room.extractOpen && (value > this.greed || full || room.left < 230 || me.san < 12)) { this.leaving = true; this.box = null; }
+    const me = this.me, room = this.room, f = me.f, value = valueOf(me.bag.map(i => i[1])), full = room.used(me) >= me.cap - 1; if (!this.leaving && room.extractOpen && room.left < MATCH.time - MATCH.extractOpen - this.patience && (value > this.greed || full || room.left < 230 || me.san < 12)) { this.leaving = true; this.box = null; }
+    if (me.san < 34 && !me.bag.some(i => ITEMS[i[1]].kind === 'tonic') && !room.world.lit(f.pos.x, f.pos.z) && !this.leaving) { const l = room.world.lamps.map(p => ({ p, d: Math.hypot(p.x - f.pos.x, p.z - f.pos.z) })).sort((a, b) => a.d - b.d)[0]; this.box = null; this.go(l.p); return; } if (me.san < 60 && me.dread < 0.3 && room.world.lit(f.pos.x, f.pos.z) && !this.leaving && me.san > 0 && !this.path.length) return;
     if (this.leaving) { const e = room.extracts.map(p => ({ p, d: Math.hypot(p.x - f.pos.x, p.z - f.pos.z) })).sort((a, b) => a.d - b.d)[0]; if (e.d > 1.5) this.go(e.p); else this.path = []; return; }
     if (this.box && !this.done.has(this.box.info.id) && this.path.length) return; if (full) { const p = this.path.length ? null : room.world.nav.randomNear(f.pos.x, f.pos.z, 8, 26); if (p) this.go(p); return; }
-    let best: Box | null = null, bs = Infinity; for (const b of room.boxes) { if (b.info.empty || this.done.has(b.info.id) || b.info.p[1] > 0.8) continue; const d = Math.hypot(b.center.x - f.pos.x, b.center.z - f.pos.z), lair = room.world.inLair(b.center.x, b.center.z) && this.diff < 2 ? 60 : 0, s = d - b.info.tier * 9 + lair + Math.random() * 6; if (s < bs) { bs = s; best = b; } }
+    let best: Box | null = null, bs = Infinity; if (me.rumor && !this.done.has(me.rumor.info.id)) best = me.rumor; else for (const b of room.boxes) { if (!me.member && room.left > MATCH.time - 150 && b.items.some(i => ITEMS[i[1]].kind === 'relic')) continue; if (b.info.empty || this.done.has(b.info.id) || b.info.p[1] > 0.8) continue; const d = Math.hypot(b.center.x - f.pos.x, b.center.z - f.pos.z), lair = room.world.inLair(b.center.x, b.center.z) && this.diff < 2 ? 60 : 0, s = d - b.info.tier * 9 + lair + Math.random() * 6; if (s < bs) { bs = s; best = b; } }
     this.box = best; this.boxT = 0; if (best) { const p = room.world.approach({ x: best.center.x, y: best.info.p[1], z: best.center.z }); if (p) this.go(p); else { this.done.add(best.info.id); this.box = null; this.planT = 0; } } else if (!this.path.length) { const p = room.world.nav.randomNear(f.pos.x, f.pos.z, 15, 60); if (p) this.go(p); }
   }
   private loot(dt: number): boolean {

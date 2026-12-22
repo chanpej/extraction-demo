@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { AUGMENTS, augment, buildMods, offer, xpNeed, type AugId, type Gear } from './build';
-import { BOT_NAMES, HERO_IDS, MATCH, MONSTER_IDS, PLAYER, SANITY, SPELL, SWINGS, THREAT, type MonsterId } from './config';
+import { BOT_NAMES, HERO_IDS, JOBS, JOB_IDS, MATCH, MONSTER_IDS, PACE, PLAYER, SANITY, SPELL, STEALTH, SWINGS, THREAT, TIER_DMG, TIER_HP, type MonsterId } from './config';
 import { BTN, Fighter, MOVE, STEP, WALL, inSwing, rayBody, rayWall, type Cmd } from './fighter';
 import { Brain } from './bot';
-import { CHARM_IDS, ITEMS, madness, rollLoot, valueOf } from './items';
+import { CHARM_IDS, ITEMS, RELICS, RELIC_IDS, madness, relicOf, rollLoot, valueOf } from './items';
 import { Monster, type MonsterCtx } from './monster';
 import { beginRaid, endRaid, type Profile } from './profile';
-import { FLAG, type AgentInfo, type BoxInfo, type C2S, type Item, type MemberInfo, type MonsterPose, type OrbKind, type Pose, type RoomOpts, type S2C, type Score, type Settle, type V3, type WallInfo, type ZoneInfo, type ZoneKind } from './protocol';
+import { FLAG, type AgentInfo, type BoxInfo, type C2S, type Item, type JobState, type MemberInfo, type MonsterPose, type OrbKind, type Pose, type RoomOpts, type S2C, type Score, type Settle, type V3, type WallInfo, type ZoneInfo, type ZoneKind } from './protocol';
 import { World } from './world';
 
 const V = THREE.Vector3, clamp = THREE.MathUtils.clamp, r3 = (n: number) => Math.round(n * 1000) / 1000, v3 = (v: THREE.Vector3): V3 => [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)];
@@ -23,20 +23,22 @@ type Unit = Agent | Monster;
 export interface Member { key: string; profile: Profile; send: (m: S2C) => void; online: boolean; offT: number; agent: Agent | null; score: Score | null }
 
 export class Agent {
-  hp = 0; shield = 0; armor = 0; armorMax = 0; san = 100; alive = true; state: 'alive' | 'dead' | 'out' = 'alive'; sinceHit = 99; medT = 0; medMax = 1; medKind: 'med' | 'tonic' = 'med'; invul = 0; phoenix = false; hits = 0; slam: { by: Agent; t: number } | null = null; punched = new Set<number>(); beamT = 0; dread = 0;
-  bag: Item[] = []; gear: Gear = { c: [null, null], armor: null, pack: null }; augs = new Set<AugId>(); level = 1; xp = 0; pending = 1; choices: AugId[] = []; rerolls = 2; kills = 0; mons = 0;
+  hp = 0; shield = 0; armor = 0; armorMax = 0; san = 100; alive = true; state: 'alive' | 'dead' | 'out' = 'alive'; sinceHit = 99; medT = 0; medMax = 1; medKind: 'med' | 'tonic' = 'med'; invul = 0; phoenix = false; hits = 0; slam: { by: Agent; t: number } | null = null; punched = new Set<number>(); beamT = 0; dread = 0; quiet = false; loudT = 0; relicT = 0; tollT = 40; gateT = 0; exposed = 0; calm = 0; rumor: Box | null = null; jobs: JobState[] = []; past: { x: number; y: number; z: number; hp: number; sh: number }[] = [];
+  bag: Item[] = []; gear: Gear = { c: [null, null], armor: null, pack: null, r: null }; augs = new Set<AugId>(); level = 1; xp = 0; pending = 1; choices: AugId[] = []; rerolls = 2; kills = 0; mons = 0;
   queue: Cmd[] = []; credit = 0; lastQ = 0; ack = 0; readonly track: Track[] = []; open: Box | null = null; extractT = 0; warned = -1e9; lastFoe = 0; killer: Agent | null = null; brain: Brain | null = null;
   constructor(readonly id: number, readonly name: string, readonly team: number, readonly f: Fighter, readonly member: Member | null) {}
   get cap() { return this.f.mods.bag; }
+  get relic() { return relicOf(this.gear.r); }
+  get sanMax() { return this.relic === 'eye' ? 60 : 100; }
   get value() { return valueOf(this.bag.map(i => i[1])); }
   send(m: S2C) { this.member?.send(m); }
 }
 
 export class Room {
   readonly world = new World(); readonly members: Member[] = []; agents: Agent[] = []; monsters: Monster[] = []; boxes: Box[] = [];
-  phase: 'lobby' | 'count' | 'play' = 'lobby'; opts: RoomOpts = { mode: 'ffa', bots: 9, diff: 1 }; auto = 0; paused = false;
+  phase: 'lobby' | 'count' | 'play' = 'lobby'; opts: RoomOpts = { mode: 'ffa', bots: 6, diff: 1 }; auto = 0; paused = false;
   time = 0; left = 0; threat = 0; extracts: { x: number; z: number }[] = [];
-  private walls: Wall[] = []; private zones: Zone[] = []; private orbs: Orb[] = []; private uid = 100; private names: string[] = []; private fresh = 0; private freshLeft = 0; private wait = 0; private opened = false; private ticks = 0; private last: Score[] = []; private drops: { at: number; eta: number; x: number; z: number }[] = []; private sight = new Map<number, number>();
+  private tolls: { p: THREE.Vector3; left: number }[] = []; private walls: Wall[] = []; private zones: Zone[] = []; private orbs: Orb[] = []; private uid = 100; private names: string[] = []; private fresh = 0; private freshLeft = 0; private wait = 0; private opened = false; private ticks = 0; private last: Score[] = []; private drops: { at: number; eta: number; x: number; z: number }[] = []; private sight = new Map<number, number>();
   constructor(readonly code: string, readonly kind: 'solo' | 'quick' | 'private', private onSave: (m: Member) => void = () => {}) {}
   dispose() { this.agents.forEach(a => a.f.dispose()); this.agents = []; this.world.physics.free(); }
 
@@ -58,43 +60,51 @@ export class Room {
 
   start() {
     if (this.phase !== 'lobby' || !this.members.length) return;
-    this.phase = 'count'; this.wait = this.kind === 'solo' ? 1.5 : MATCH.countdown; this.left = MATCH.time; this.threat = 0; this.opened = false; this.paused = false; this.auto = 0; this.boxes = []; this.monsters = []; this.walls = []; this.zones = []; this.orbs = []; this.sight.clear(); this.last = [];
+    this.phase = 'count'; this.wait = this.kind === 'solo' ? 1.5 : MATCH.countdown; this.left = MATCH.time; this.threat = 0; this.opened = false; this.paused = false; this.auto = 0; this.boxes = []; this.monsters = []; this.tolls = []; this.walls = []; this.zones = []; this.orbs = []; this.sight.clear(); this.last = [];
     const w = this.world; for (const l of w.loot) this.addBox(TIER[l.tier], l.tier, new V(l.x, l.y, l.z), rollLoot(l.tier), 0, l.ry);
     const e = w.extracts; this.extracts = (Math.random() < 0.5 ? [0, 1, 2] : [3, 4, 5]).map(i => ({ ...e[i] }));
     this.drops = MATCH.drops.map((at, i) => { const s = w.dropSites[(i + Math.floor(Math.random() * w.dropSites.length)) % w.dropSites.length]; return { at, eta: 0, x: s.x, z: s.z }; });
-    const total = Math.min(MATCH.maxAgents, this.members.length + this.opts.bots), k = Math.floor(Math.random() * w.spawns.length), step = total <= 6 ? 2 : 1, names = [...BOT_NAMES].sort(() => Math.random() - 0.5), team = (i: number, bot: boolean) => (this.opts.mode === 'duo' ? 1 + Math.floor(i / 2) : this.opts.mode === 'coop' && !bot ? 1 : 10 + i);
+    const total = Math.min(MATCH.maxAgents, this.members.length + this.opts.bots), k = Math.floor(Math.random() * w.spawns.length), names = [...BOT_NAMES].sort(() => Math.random() - 0.5), sides = this.opts.mode === 'duo' ? Math.ceil(total / 2) : this.opts.mode === 'coop' ? total - this.members.length + 1 : total, team = (i: number, bot: boolean) => (this.opts.mode === 'duo' ? 1 + Math.floor(i / 2) : this.opts.mode === 'coop' && !bot ? 1 : 10 + i);
     // 队友出生在一起，其余人沿地图边缘均匀分布
     const spot = new Map<number, number>(), order = w.spawns.map((_, i) => i).sort((a, b) => Math.atan2(w.spawns[a].x, w.spawns[a].z) - Math.atan2(w.spawns[b].x, w.spawns[b].z)); let used = 0;
-    const place = (t: number) => { let s = spot.get(t); if (s === undefined) { s = used++; spot.set(t, s); } const p = w.spawns[order[(k + s * step) % order.length]]; return w.nav.randomNear(p.x, p.z, 0, 2.5) ?? p; };
+    const place = (t: number) => { let s = spot.get(t); if (s === undefined) { s = used++; spot.set(t, s); } const p = w.spawns[order[(k + Math.round((s * order.length) / Math.max(1, sides))) % order.length]]; return w.nav.randomNear(p.x, p.z, 0, 2.5) ?? p; };
     this.agents.forEach(a => a.f.dispose()); this.agents = [];
     this.members.forEach((m, i) => {
       const load = beginRaid(m.profile); this.onSave(m); const t = team(i, false), p = place(t), f = new Fighter(w, m.profile.hero), a = new Agent(this.uid++, m.profile.name, t, f, m); m.agent = a; m.score = null;
-      this.equip(a, load.c, load.armor, load.pack, load.bag, p); a.phoenix = true; this.agents.push(a);
+      this.equip(a, load.c, load.armor, load.pack, load.bag, p, load.r); a.jobs = this.pickJobs(); a.phoenix = true; this.agents.push(a);
     });
     this.names = names; for (let i = this.members.length; i < total; i++) { const t = team(i, true); this.addBot(t, place(t)); }
-    this.fresh = 0; this.freshLeft = this.opts.bots * 2;
-    for (const z of w.lairs) { if (this.agents.some(a => Math.hypot(a.f.pos.x - z.p.x, a.f.pos.z - z.p.z) < 16)) continue; for (const kind of z.kinds) this.spawn(kind, z.p, z.r); }
+    this.fresh = 0; this.freshLeft = this.opts.bots;
+    for (const z of w.lairs) { if (this.agents.some(a => Math.hypot(a.f.pos.x - z.p.x, a.f.pos.z - z.p.z) < (a.member ? PACE.clear : 20))) continue; for (const kind of z.kinds) this.spawn(kind, z.p, z.r); }
+    // 禁忌遗物：放进较好的箱子，离出生点有一段路；每个真人开局会听到其中一件的传闻
+    const far = (b: Box) => !this.agents.some(a => a.member && a.f.pos.distanceTo(b.center) < 42), rare = [...RELIC_IDS].sort(() => Math.random() - 0.5), spots = this.boxes.filter(b => b.info.tier >= 1 && far(b)).sort((p, q) => q.info.tier * 0.5 + Math.random() - p.info.tier * 0.5 - Math.random()), vault: Box[] = []; for (const b of spots) if (vault.length < rare.length && !vault.some(v => v.center.distanceTo(b.center) < 26)) vault.push(b); vault.forEach((b, k) => { b.items.unshift(this.item(`r_${rare[k]}`)); b.info.empty = false; });
+    for (const a of this.agents) if (a.member) a.rumor = vault.filter(b => !this.world.inLair(b.center.x, b.center.z) && !this.agents.some(x => x.rumor === b)).sort((p, q) => Math.abs(p.center.distanceTo(a.f.pos) - 90) - Math.abs(q.center.distanceTo(a.f.pos) - 90))[0] ?? null;
+    const dark = [...w.broken].sort(() => Math.random() - 0.5).filter(p => !this.agents.some(a => a.member && Math.hypot(a.f.pos.x - p.x, a.f.pos.z - p.z) < PACE.clear)); for (const p of dark.slice(0, 4)) { const a = Math.random() * 6.28; this.spawn('lure', { x: p.x + Math.sin(a) * 0.42, z: p.z + Math.cos(a) * 0.42 }, 0, 0).yaw = a; } // 紧贴坏掉的灯柱
     for (const a of this.agents) if (a.member) this.sendStart(a);
     this.lobby();
   }
+  /** 每局两条委托；“弑神者”较少出现 */
+  private pickJobs(): JobState[] { const pool = JOB_IDS.filter(j => j !== 'boss' || Math.random() < 0.35).sort(() => Math.random() - 0.5); return pool.slice(0, 2).map(id => ({ id, n: 0, done: false })); }
+  private sendRumor(a: Agent) { const it = a.rumor?.items.find(i => ITEMS[i[1]].kind === 'relic'); a.send({ t: 'rumor', r: a.rumor && it ? { x: a.rumor.info.p[0], z: a.rumor.info.p[2], id: it[1] } : null }); }
+  private job(a: Agent, id: JobState['id'], n = 1) { const j = a.jobs.find(x => x.id === id); if (!j || j.done) return; j.n += n; if (j.n >= JOBS[id].need) { j.done = true; a.send({ t: 'note', m: `委托完成：${JOBS[id].name}（活着回去才能领赏）`, c: '#e8c06b', big: true }); } a.send({ t: 'jobs', j: a.jobs }); }
   private addBot(team: number, p: { x: number; z: number }) {
     const f = new Fighter(this.world, HERO_IDS[Math.floor(Math.random() * HERO_IDS.length)]), name = this.names.shift() ?? '无名氏', a = new Agent(this.uid++, name, team, f, null), d = this.opts.diff, charm = () => (Math.random() < [0.2, 0.5, 0.9][d] ? CHARM_IDS[Math.floor(Math.random() * CHARM_IDS.length)] + Math.min(3, Math.floor(Math.random() * (d + 1))) : null); this.names.push(name);
     this.equip(a, [charm(), charm()], d === 0 ? null : d === 1 ? (Math.random() < 0.5 ? 'armor1' : null) : Math.random() < 0.6 ? 'armor2' : 'armor1', null, ['medkit', 'tonic'], p); a.phoenix = true; this.agents.push(a); a.brain = new Brain(this, a, d); this.autoPick(a); return a;
   }
   /** 有 AI 调查员出局后，从远离所有人的地图边缘补充新的 */
   private reinforce() {
-    if (this.freshLeft <= 0 || this.left < 200 || this.living.filter(a => a.brain).length >= this.opts.bots || (this.fresh += STEP) < 22) return; this.fresh = 0;
+    if (this.freshLeft <= 0 || this.left < 200 || this.living.filter(a => a.brain).length >= this.opts.bots || (this.fresh += STEP) < 35) return; this.fresh = 0;
     const p = this.world.spawns.map(s => ({ s, d: Math.min(...this.living.map(a => Math.hypot(a.f.pos.x - s.x, a.f.pos.z - s.z))) })).sort((x, y) => y.d - x.d)[0]; if (p.d < 28) return;
     this.freshLeft--; const a = this.addBot(1000 + this.uid, p.s); this.field({ t: 'agentAdd', a: { id: a.id, name: a.name, hero: a.f.hero, team: a.team, bot: true } }); this.field({ t: 'note', m: `${a.name} 走进了雾里`, c: '#cfe3f2' });
   }
-  private equip(a: Agent, c: [string | null, string | null], armor: string | null, pack: string | null, bag: string[], p: { x: number; z: number }) {
-    a.gear = { c: [...c], armor, pack }; a.bag = bag.map(i => this.item(i)); a.armor = a.armorMax = armor ? ITEMS[armor].power! : 0;
+  private equip(a: Agent, c: [string | null, string | null], armor: string | null, pack: string | null, bag: string[], p: { x: number; z: number }, relic: string | null = null) {
+    a.gear = { c: [...c], armor, pack, r: relic }; a.bag = bag.map(i => this.item(i)); a.armor = a.armorMax = armor ? ITEMS[armor].power! : 0;
     const t = a.member?.profile.talents ?? {}, m = buildMods(a.f.hero, a.augs, t, a.gear); a.f.reset(p.x, p.z, m, (t.ultstart ?? 0) * 0.1); a.hp = m.hp; a.shield = m.shield;
   }
   private sendStart(a: Agent) {
     a.send({ t: 'start', tal: a.member?.profile.talents ?? {}, id: a.id, hero: a.f.hero, x: a.f.pos.x, z: a.f.pos.z, solo: this.kind === 'solo', mode: this.opts.mode, wait: Math.max(0, this.wait), ext: this.extracts, boxes: this.boxes.map(b => b.info), walls: this.walls.map(w => this.wallInfo(w, a)), zones: this.zones.map(z => this.zoneInfo(z, a)),
       agents: this.agents.filter(x => x.alive || x === a).map((x): AgentInfo => ({ id: x.id, name: x.name, hero: x.f.hero, team: x.team, bot: !x.member })) });
-    this.sendInv(a); this.sendAug(a); if (this.threat) a.send({ t: 'threat', n: this.threat });
+    this.sendInv(a); this.sendAug(a); a.send({ t: 'jobs', j: a.jobs }); this.sendRumor(a); if (this.threat) a.send({ t: 'threat', n: this.threat });
   }
   private finish() {
     this.last = this.agents.map(a => { const s: Score = { name: a.name, hero: a.f.hero, bot: !a.member, out: a.state === 'out', value: a.state === 'out' ? a.value : 0, kills: a.kills }; if (a.member) a.member.score = s; return s; }).sort((a, b) => +b.out - +a.out || b.value - a.value || b.kills - a.kills);
@@ -118,7 +128,7 @@ export class Room {
   private enqueue(a: Agent, c: Cmd) {
     if (!c || ![c.q, c.x, c.z, c.a, c.p, c.b, c.r].every(n => typeof n === 'number' && Number.isFinite(n))) return;
     if (!Number.isInteger(c.q) || c.q <= a.lastQ || c.q > a.lastQ + 1000) return;
-    a.lastQ = c.q; a.queue.push({ q: c.q, x: clamp(c.x, -1, 1), z: clamp(c.z, -1, 1), a: c.a, p: clamp(c.p, -1.54, 1.54), b: c.b & 1023, r: c.r }); if (a.queue.length > 30) a.queue.shift();
+    a.lastQ = c.q; a.queue.push({ q: c.q, x: clamp(c.x, -1, 1), z: clamp(c.z, -1, 1), a: c.a, p: clamp(c.p, -1.54, 1.54), b: c.b & 4095, r: c.r }); if (a.queue.length > 30) a.queue.shift();
   }
 
   // ---------- 契约与等级 ----------
@@ -154,15 +164,16 @@ export class Room {
   }
   take(a: Agent, u: number) {
     const b = a.open; if (!b) return; const i = b.items.findIndex(x => x[0] === u); if (i < 0 || i >= b.revealed) return; // 已被别人拿走或还没搜出来
-    const it = b.items[i], d = ITEMS[it[1]], auto = (d.kind === 'armor' && !a.gear.armor) || (d.kind === 'pack' && !a.gear.pack);
+    const it = b.items[i], d = ITEMS[it[1]], auto = (d.kind === 'armor' && !a.gear.armor) || (d.kind === 'pack' && !a.gear.pack) || (d.kind === 'relic' && !a.gear.r);
     if (!auto && this.used(a) + d.size > a.cap) { a.send({ t: 'note', m: '背包空间不足', c: '#ff8a7a' }); return; }
-    b.items.splice(i, 1); b.revealed--; a.bag.push(it); if (auto) this.use(a, u); else this.sendInv(a); this.sendBox(b);
+    b.items.splice(i, 1); b.revealed--; a.bag.push(it); if (d.kind === 'relic') for (const x of this.agents) if (x.rumor === b) { x.rumor = null; this.sendRumor(x); if (x !== a) x.send({ t: 'note', m: `有人先一步拿走了${d.name}`, c: '#e09070' }); } if (auto) this.use(a, u); else this.sendInv(a); this.sendBox(b);
   }
   /** 使用或穿戴背包里的物品 */
   use(a: Agent, u: number) {
     const i = a.bag.findIndex(x => x[0] === u); if (i < 0) return; const it = a.bag[i], d = ITEMS[it[1]], g = a.gear, back = (id: string | null, dur?: number) => { if (id) a.bag.push(dur === undefined ? this.item(id) : [this.uid++, id, dur]); };
     if (d.kind === 'med' || d.kind === 'tonic') { this.medicate(a, d.kind); return; } if (d.kind === 'loot') return;
     if (d.kind === 'pack') { const cap = a.cap - (g.pack ? ITEMS[g.pack].power! : 0) + d.power!, old = g.pack; if (this.used(a) - d.size + (old ? ITEMS[old].size : 0) > cap) { a.send({ t: 'note', m: '换包后装不下现有物品', c: '#ff8a7a' }); return; } a.bag.splice(i, 1); g.pack = it[1]; back(old); this.rebuild(a); return; }
+    if (d.kind === 'relic') { a.bag.splice(i, 1); back(g.r); g.r = it[1]; a.relicT = Math.max(a.relicT, 3); a.gateT = 0; a.san = Math.min(a.san, a.sanMax); this.sendInv(a); return; }
     if (d.kind === 'charm') { const s = !g.c[0] ? 0 : !g.c[1] ? 1 : ITEMS[g.c[0]].rarity <= ITEMS[g.c[1]].rarity ? 0 : 1, old = g.c[s]; a.bag.splice(i, 1); g.c[s] = it[1]; back(old); this.rebuild(a); return; } // 自动替换品质较低的那枚
     a.bag.splice(i, 1); const old = g.armor, dur = Math.round(a.armor); g.armor = it[1]; a.armorMax = d.power!; a.armor = it[2] ?? d.power!; back(old, dur); this.sendInv(a);
   }
@@ -171,7 +182,7 @@ export class Room {
     if (a.open) { a.open.items.splice(a.open.revealed++, 0, it); this.sendBox(a.open); } else this.spill('丢弃的物资', 0, a.f.pos, [it]); this.sendInv(a);
   }
   private medicate(a: Agent, k: 'med' | 'tonic') {
-    if (a.medT > 0 || !a.bag.some(i => ITEMS[i[1]].kind === k) || (k === 'med' ? a.hp >= a.f.mods.hp : a.san >= 100)) return;
+    if (a.medT > 0 || !a.bag.some(i => ITEMS[i[1]].kind === k) || (k === 'med' ? a.hp >= a.f.mods.hp : a.san >= a.sanMax)) return; if (k === 'med' && a.relic === 'mask') { a.send({ t: 'note', m: '面具不允许你疗伤', c: '#e09070' }); return; }
     a.medKind = k; a.medT = a.medMax = (k === 'med' ? PLAYER.medTime : PLAYER.tonicTime) * a.f.mods.medTime;
   }
 
@@ -182,7 +193,7 @@ export class Room {
   private blockedBy(team: number, o: THREE.Vector3, d: THREE.Vector3, max: number) { let t = max, wall: Wall | null = null; for (const w of this.walls) if (w.team !== team) { const h = rayWall(w.p, w.yaw, o, d); if (h !== null && h < t) { t = h; wall = w; } } return wall ? { t, wall } : null; }
   private hitWall(w: Wall, n: number) { w.hp -= n; this.field({ t: 'wallSet', id: w.id, hp: Math.max(0, w.hp / WALL.hp) }); }
   private damageMul(a: Agent, o: { hp: number; max: number; full: boolean }) {
-    const h = (i: AugId) => a.augs.has(i); return a.f.mods.dmg * (1 + ((100 - a.san) / 100) * SANITY.power) * (h('greed') ? 1 + Math.min(0.5, (a.value / 500) * 0.05) : 1) * (h('execute') && o.hp < o.max * 0.35 ? 1.5 : 1) * (h('first') && o.full ? 1.4 : 1) * (h('abyss') && a.san < 50 ? 1.3 : 1);
+    const h = (i: AugId) => a.augs.has(i); return a.f.mods.dmg * (1 + ((100 - a.san) / 100) * SANITY.power) * (h('greed') ? 1 + Math.min(0.5, (a.value / 500) * 0.05) : 1) * (h('execute') && o.hp < o.max * 0.35 ? 1.5 : 1) * (h('first') && o.full ? 1.4 : 1) * (h('abyss') && a.san < 50 ? 1.3 : 1) * (a.relic === 'tide' ? (this.world.lit(a.f.pos.x, a.f.pos.z) ? 0.75 : 1.4) : 1);
   }
   private foesOf(team: number) { return [...this.living.filter(x => x.team !== team).map(x => ({ x: x as Unit, p: x.f.pos, c: x.f.chest(), s: 1 })), ...(team === -1 ? [] : this.monsters.map(m => ({ x: m as Unit, p: m.pos, c: m.chest, s: m.def.scale as number })))]; }
   private push(x: Unit, dx: number, dz: number, v: number, by: Agent | null, up = 0) { if (x instanceof Monster) { x.push(dx, dz, v); return; } const l = Math.hypot(dx, dz) || 1; x.f.vel.set((dx / l) * v, Math.max(x.f.vel.y, up || v * 0.22), (dz / l) * v); x.f.grounded = false; x.f.jetT = 0.35; if (by && v > 9) x.slam = { by, t: 0.5 }; }
@@ -221,9 +232,9 @@ export class Room {
   /** 0 未格挡 1 格挡 2 弹反 */
   private guard(x: Agent, from: THREE.Vector3): 0 | 1 | 2 { if (!x.f.blocking) return 0; const dx = from.x - x.f.pos.x, dz = from.z - x.f.pos.z, l = Math.hypot(dx, dz) || 1; if ((-dx * Math.sin(x.f.yaw) - dz * Math.cos(x.f.yaw)) / l < 0.15) return 0; return x.f.parrying ? 2 : 1; }
   private strike(a: Agent, x: Unit, base: number, from?: THREE.Vector3): { n: number; dead: boolean; guard: boolean } {
-    a.hits++; const echo = !this.nested; let res: { n: number; dead: boolean; guard: boolean };
-    if (x instanceof Agent) { if (!x.alive) return { n: 0, dead: false, guard: false }; const m = x.f.mods, g = this.guard(x, from ?? a.f.pos), n = base * (!a.brain ? 1 : x.brain ? 0.55 : [0.6, 0.85, 1][this.opts.diff]) * this.damageMul(a, { hp: x.hp, max: m.hp, full: x.hp >= m.hp && x.shield >= m.shield }), dealt = this.hurt(x, n, from ?? a.f.pos, a, null); this.reward(a, dealt); res = { n: g === 2 || (x.invul > 0 && !dealt) ? 0 : g ? n * 0.3 : n, dead: !x.alive, guard: g > 0 }; if (a.augs.has('frost')) x.f.slowT = 1.5; }
-    else { if (x.hp <= 0) return { n: 0, dead: false, guard: false }; const n = base * this.damageMul(a, { hp: x.hp, max: x.maxHp, full: x.hp >= x.maxHp }); this.reward(a, Math.min(n, x.hp)); x.hp -= n; x.alert(a.f.pos); if (a.augs.has('frost')) x.slowT = 1.5; if (x.hp <= 0) this.slay(x, a); res = { n, dead: x.hp <= 0, guard: false }; }
+    a.hits++; a.exposed = 8; const echo = !this.nested; let res: { n: number; dead: boolean; guard: boolean };
+    if (x instanceof Agent) { if (!x.alive) return { n: 0, dead: false, guard: false }; const m = x.f.mods, g = this.guard(x, from ?? a.f.pos), n = base * (a.member ? 1 : !x.member ? 0.55 : [0.42, 0.75, 1][this.opts.diff]) * this.damageMul(a, { hp: x.hp, max: m.hp, full: x.hp >= m.hp && x.shield >= m.shield }), dealt = this.hurt(x, n, from ?? a.f.pos, a, null); this.reward(a, dealt); res = { n: g === 2 || (x.invul > 0 && !dealt) ? 0 : g ? n * 0.3 : n, dead: !x.alive, guard: g > 0 }; if (a.augs.has('frost')) x.f.slowT = 1.5; }
+    else { if (x.hp <= 0) return { n: 0, dead: false, guard: false }; const sneak = x.unaware && !this.nested; if (sneak) { base *= from ? STEALTH.spell : STEALTH.melee; a.send({ t: 'fx', k: 'sneak', p: v3(x.chest), id: a.id }); this.job(a, 'sneak'); } else if (x.tiredT > 0.25 && !this.nested) { base *= 1.45; a.send({ t: 'fx', k: 'open', p: v3(x.chest), id: a.id }); } const n = base * this.damageMul(a, { hp: x.hp, max: x.maxHp, full: x.hp >= x.maxHp }); this.reward(a, Math.min(n, x.hp)); x.hp -= n; x.provoke(a.id, a.f.eye()); if (a.augs.has('frost')) x.slowT = 1.5; if (x.hp <= 0) this.slay(x, a); res = { n, dead: x.hp <= 0, guard: false }; }
     if (echo && a.alive) { this.nested = true; const c = x instanceof Agent ? x.f.chest() : x.chest;
       if (a.augs.has('chain') && a.hits % 4 === 0) { const near = this.foesOf(a.team).filter(f => f.x !== x && f.c.distanceTo(c) < 10 && this.world.sees(c, f.c)).sort((p, q) => p.c.distanceTo(c) - q.c.distanceTo(c)).slice(0, 2); for (const f of near) { this.field({ t: 'chain', a: v3(c), b: v3(f.c) }); const k = this.strike(a, f.x, base * 0.6); a.send({ t: 'hit', hits: [[...v3(f.c), Math.round(k.n), k.dead ? 2 : 0]] }); } }
       if (a.augs.has('tentacle') && a.hits % 6 === 0) this.addZone('tent', a, new V(c.x, this.floorAt(c), c.z), 2.4, 1.6); this.nested = false; }
@@ -241,16 +252,17 @@ export class Room {
     if (x.augs.has('phoenix') && x.phoenix) { x.phoenix = false; x.hp = x.f.mods.hp * 0.6; x.invul = 1.5; this.field({ t: 'fx', k: 'phoenix', p: v3(x.f.pos), id: x.id }); return n - left; } this.eliminate(x, by, mon ? `被${mon.def.name}撕碎` : by ? `被 ${by.name} 击倒` : '死于疯狂'); return n - left;
   }
   private onKill(a: Agent, at: THREE.Vector3) {
+    if (a.relic === 'goat' && a.alive) { a.hp = Math.min(a.f.mods.hp, a.hp + 35); a.san = Math.min(a.sanMax, a.san + 6); a.send({ t: 'fx', k: 'heal', p: v3(a.f.pos), id: a.id }); }
     if (a.f.hunting) { a.f.shift = a.f.mods.shiftMax; a.f.shiftCd = 0; } if (a.augs.has('midas')) { let id = 'gear'; while (ITEMS[id].rarity < 1) id = rollLoot(2, 1)[0]; this.spill('黄衣赠礼', 2, at.clone().add(new V(0.7, -at.y, 0.7)), [id]); }
     if (a.augs.has('boom')) this.blast(a, at, 4.5, 60, 'corpse');
   }
   private slay(m: Monster, a: Agent) {
-    const i = this.monsters.indexOf(m); if (i < 0) return; this.monsters.splice(i, 1); a.mons++; this.field({ t: 'monGone', id: m.id, p: v3(m.pos), kind: MONSTER_IDS.indexOf(m.kind) }); const ids = m.boss ? [...rollLoot(3, 4), 'tome'] : Math.random() < 0.7 ? rollLoot(Math.min(2, m.def.tier + Math.floor(this.threat / 2)), 1 + m.def.tier) : [];
-    this.spill(`${m.def.name}的遗骸`, m.boss ? 3 : m.def.tier, m.pos, ids); if (m.boss) this.field({ t: 'note', m: `${a.name} 放逐了修格斯！`, c: '#e8c06b', big: true }); this.gainXp(a, m.def.xp); this.onKill(a, m.chest);
+    const i = this.monsters.indexOf(m); if (i < 0) return; this.monsters.splice(i, 1); a.mons++; this.field({ t: 'monGone', id: m.id, p: v3(m.pos), kind: MONSTER_IDS.indexOf(m.kind) }); const ids = m.boss ? [...rollLoot(3, 4), 'tome', `r_${RELIC_IDS[Math.floor(Math.random() * RELIC_IDS.length)]}`] : m.kind === 'lure' ? rollLoot(2, 3) : Math.random() < 0.7 ? rollLoot(Math.min(2, m.def.tier + Math.floor(this.threat / 2)), 1 + m.def.tier) : [];
+    this.spill(`${m.def.name}的遗骸`, m.boss ? 3 : m.def.tier, m.pos, ids); if (m.boss) this.field({ t: 'note', m: `${a.name} 放逐了修格斯！`, c: '#e8c06b', big: true }); if (m.kind === 'shog') this.job(a, 'boss'); else this.job(a, m.kind); this.gainXp(a, m.def.xp); this.onKill(a, m.chest);
   }
   private eliminate(x: Agent, by: Agent | null, reason: string) {
     if (!x.alive) return; const pos = x.f.pos.clone(), g = x.gear; x.killer = by;
-    const drop: (string | Item)[] = [...x.bag, ...g.c.filter(c => c !== null), ...(g.pack ? [g.pack] : [])]; if (g.armor && x.armor > 5) drop.push([this.uid++, g.armor, Math.round(x.armor)]);
+    const drop: (string | Item)[] = [...x.bag, ...g.c.filter(c => c !== null), ...(g.pack ? [g.pack] : []), ...(g.r ? [g.r] : [])]; if (g.armor && x.armor > 5) drop.push([this.uid++, g.armor, Math.round(x.armor)]);
     this.settle(x, false, reason); if (by) { by.kills++; this.gainXp(by, 110); }
     this.spill(`${x.name}的遗物`, 2, new V(pos.x, Math.max(0, this.floorAt(pos)), pos.z), drop);
     for (const a of this.agents) if (a !== x) a.send({ t: 'gone', id: x.id, how: 'dead', p: v3(pos), a: by?.name ?? '', b: x.name, h: by ? by.f.hero : '', you: a === by ? 1 : 0 }); if (by) this.onKill(by, pos.clone().setY(pos.y + 1));
@@ -258,10 +270,11 @@ export class Room {
   private floorAt(p: THREE.Vector3) { const h = this.world.ray(new V(p.x, p.y + 0.5, p.z), new V(0, -1, 0), 20); return h ? p.y + 0.5 - h.t : 0; }
   private settle(x: Agent, win: boolean, reason: string) {
     x.alive = false; x.state = win ? 'out' : 'dead'; x.open = null; x.queue = []; let s: Settle | null = null; const time = MATCH.time - this.left;
-    if (x.member) { s = endRaid(x.member.profile, { win, kills: x.kills, mons: x.mons, gear: x.gear, bag: x.bag.map(i => i[1]), time }); this.onSave(x.member); x.send({ t: 'profile', p: x.member.profile }); }
-    x.send({ t: 'over', win, reason, items: x.bag.map(i => i[1]), kills: x.kills, mons: x.mons, time, augs: [...x.augs], settle: s }); this.lobby();
+    if (win) { if ((x.gear.r || x.bag.some(i => ITEMS[i[1]].kind === 'relic'))) this.job(x, 'relic'); if (x.san < 40) this.job(x, 'brink'); if (x.kills === 0) this.job(x, 'quiet'); this.job(x, 'rich', x.value); }
+    if (x.member) { s = endRaid(x.member.profile, { win, kills: x.kills, mons: x.mons, gear: x.gear, bag: x.bag.map(i => i[1]), time, jobs: x.jobs.map(j => ({ id: j.id, ok: j.done })) }); this.onSave(x.member); x.send({ t: 'profile', p: x.member.profile }); }
+    x.send({ t: 'over', win, reason, items: [...x.bag.map(i => i[1]), ...(x.gear.r ? [x.gear.r] : [])], kills: x.kills, mons: x.mons, time, augs: [...x.augs], settle: s }); this.lobby();
   }
-  private noise(a: Agent, r: number) { for (const m of this.monsters) if (m.state === 'patrol' && Math.hypot(m.pos.x - a.f.pos.x, m.pos.z - a.f.pos.z) < r) m.alert(a.f.pos); }
+  private noise(a: Agent, r: number) { if (a.quiet) r *= 0.35; for (const m of this.monsters) if (m.state === 'patrol' && Math.hypot(m.pos.x - a.f.pos.x, m.pos.z - a.f.pos.z) < r) m.alert(a.f.pos); }
   private blast(by: Agent, p: THREE.Vector3, r: number, dmg: number, k: 'corpse' | 'slam') {
     this.field({ t: 'boom', p: v3(p), r, k }); const hits: [number, number, number, number, number][] = [];
     for (const { x, c } of this.foesOf(by.team)) { const d = c.distanceTo(p); if (d >= r || !this.world.sees(p, c)) continue; const e = this.strike(by, x, dmg * (1 - (d / r) * 0.6)); hits.push([...v3(c), Math.round(e.n), e.dead ? 2 : 0]); if (k === 'slam' && !e.dead) { this.push(x, c.x - p.x, c.z - p.z, 13, by, 8); this.stagger(x, 0.6); } }
@@ -278,10 +291,19 @@ export class Room {
     if (f.hero === 'rivet') { const p = f.pos.clone().add(new V(-Math.sin(f.yaw) * 2, 0, -Math.cos(f.yaw) * 2)), w: Wall = { id: this.uid++, team: a.team, p, yaw: f.yaw, hp: WALL.hp, left: WALL.time }; this.walls.push(w); for (const x of this.agents) x.send({ t: 'wall', w: this.wallInfo(w, x) }); }
     if (f.hero === 'binder') { this.scare(a, 5); this.addZone('tent', a, this.aimSpot(a, 24), 3.6, 3.6); } if (f.hero === 'lantern') this.addZone('light', a, f.pos.clone(), 5.2, 7);
   }
+  /** 主动使用执掌的遗物 */
+  private useRelic(a: Agent) {
+    const k = a.relic; if (!k || !RELICS[k].cd || a.relicT > 0 || a.gateT > 0) return; const f = a.f;
+    if (k === 'bell') { a.relicT = RELICS.bell.cd; this.toll(f.pos.clone(), 8); }
+    if (k === 'glass') { const q = a.past[0]; if (!q) return; a.relicT = RELICS.glass.cd; this.field({ t: 'act', id: a.id, k: 'shift', n: 1, p: v3(f.pos) }, a); f.teleport(q.x, q.y, q.z); f.vel.set(0, 0, 0); a.hp = Math.max(a.hp, Math.min(f.mods.hp, q.hp)); a.shield = Math.max(a.shield, Math.min(f.mods.shield, q.sh)); a.slam = null; this.scare(a, 15); a.past = []; a.send({ t: 'fx', k: 'rewind', p: v3(f.pos), id: a.id }); }
+    if (k === 'key') { a.gateT = 0.01; this.noise(a, 30); for (const x of this.agents) if (x !== a && x.f.pos.distanceTo(f.pos) < 60) x.send({ t: 'note', m: '附近有人打开了一道不该存在的门', c: '#c8a0ff' }); a.send({ t: 'fx', k: 'gate', p: v3(f.pos), id: a.id }); }
+  }
+  /** 幻钟：持续吸引周围的怪物 */
+  private toll(p: THREE.Vector3, left: number) { this.tolls.push({ p, left }); this.field({ t: 'toll', p: v3(p), left }); }
   private useUlt(a: Agent) {
     const f = a.f; this.field({ t: 'fx', k: 'ult', p: v3(f.pos), id: a.id });
     if (f.hero === 'rivet') this.blast(a, f.chest(), 9, 150, 'slam'); if (f.hero === 'binder') { this.scare(a, 12); const p = this.aimSpot(a, 16); p.y += 2; this.addZone('eye', a, p, 8.5, 4); }
-    if (f.hero === 'lantern') { for (const x of this.living) if (x.team === a.team && x.f.pos.distanceTo(f.pos) < 15) { x.hp = x.f.mods.hp; x.shield = x.f.mods.shield; x.san = 100; x.invul = 2; this.field({ t: 'fx', k: 'pulse', p: v3(x.f.pos), id: x.id }); } for (const m of this.monsters) if (m.pos.distanceTo(f.pos) < 13) m.stagger(2.5); }
+    if (f.hero === 'lantern') { for (const x of this.living) if (x.team === a.team && x.f.pos.distanceTo(f.pos) < 15) { x.hp = x.f.mods.hp; x.shield = x.f.mods.shield; x.san = x.sanMax; x.invul = 2; this.field({ t: 'fx', k: 'pulse', p: v3(x.f.pos), id: x.id }); } for (const m of this.monsters) if (m.pos.distanceTo(f.pos) < 13) m.stagger(2.5); }
   }
   private beam(a: Agent) {
     const e = a.f.eye(), f = a.f.forward(), S = SPELL.beam; let best: Unit | null = null, bs = 0.965, at = e; for (const x of this.living) { if (x === a || x.team !== a.team || x.hp >= x.f.mods.hp) continue; const c = x.f.chest(), d = c.clone().sub(e), l = d.length(), s = d.dot(f) / l + 0.02; if (l < S.range && s > bs && this.world.sees(e, c)) { bs = s; best = x; at = c; } } for (const t of this.foesOf(a.team)) { const d = t.c.clone().sub(e), l = d.length(), s = d.dot(f) / l; if (l < S.range && s > bs && this.world.sees(e, t.c)) { bs = s; best = t.x; at = t.c; } }
@@ -313,16 +335,19 @@ export class Room {
   /** 没有真人存活时结束对局；平衡模拟会覆盖它 */
   protected over() { return !this.agents.some(a => a.member && a.alive); }
   private run(a: Agent, c: Cmd) {
-    const f = a.f, r = f.step(c); a.ack = c.q; if (r.swing >= 0) { a.medT = 0; this.field({ t: 'act', id: a.id, k: 'swing', n: r.swing }, a); } if (r.strike >= 0) this.swing(a, c, r.strike); if (r.volley) this.scare(a, SPELL.whisper.san); if (r.cast) { a.medT = 0; this.cast(a, c, r.cast); } if (r.beam) { a.medT = 0; this.beam(a); } if (r.punch) this.field({ t: 'act', id: a.id, k: 'punch', n: 0 }, a);
-    if (r.shift) this.field({ t: 'act', id: a.id, k: 'shift', n: 0, p: v3(r.blink ?? new V(f.mx, f.my, f.mz)) }, a); if (!a.alive) return; if (f.moveK === MOVE.punch) this.punch(a); if (r.skill) this.useSkill(a); if (r.ult) this.useUlt(a); if (c.b & BTN.med) this.medicate(a, 'med'); if (c.b & BTN.tonic) this.medicate(a, 'tonic');
+    const f = a.f, r = f.step(c); a.ack = c.q; a.quiet = !!(c.b & BTN.sneak) && !f.running; if (r.swing >= 0) { a.medT = 0; this.field({ t: 'act', id: a.id, k: 'swing', n: r.swing }, a); } if (r.strike >= 0) this.swing(a, c, r.strike); if (r.volley) this.scare(a, SPELL.whisper.san); if (r.cast) { a.medT = 0; this.cast(a, c, r.cast); } if (r.beam) { a.medT = 0; this.beam(a); } if (r.punch) this.field({ t: 'act', id: a.id, k: 'punch', n: 0 }, a);
+    if (r.shift) this.field({ t: 'act', id: a.id, k: 'shift', n: 0, p: v3(r.blink ?? new V(f.mx, f.my, f.mz)) }, a); if (!a.alive) return; if (f.moveK === MOVE.punch) this.punch(a); if (r.skill) this.useSkill(a); if (r.ult) this.useUlt(a); if (c.b & BTN.relic) this.useRelic(a); if (c.b & BTN.med) this.medicate(a, 'med'); if (c.b & BTN.tonic) this.medicate(a, 'tonic');
   }
   private upkeep(a: Agent) {
-    const m = a.f.mods, p = a.f.pos; a.sinceHit += STEP; a.invul = Math.max(0, a.invul - STEP); if (a.sinceHit > m.shieldDelay) a.shield = Math.min(m.shield, a.shield + PLAYER.shieldRegen * STEP); if (a.f.ultT <= 0) a.f.ult = Math.min(1, a.f.ult + PLAYER.ultPassive * STEP * m.ultRate);
+    const m = a.f.mods, p = a.f.pos; a.sinceHit += STEP; a.invul = Math.max(0, a.invul - STEP); if (a.sinceHit > m.shieldDelay && a.relic !== 'goat') a.shield = Math.min(m.shield, a.shield + PLAYER.shieldRegen * STEP); if (a.f.ultT <= 0) a.f.ult = Math.min(1, a.f.ult + PLAYER.ultPassive * STEP * m.ultRate);
+    const relic = a.relic; a.relicT = Math.max(0, a.relicT - STEP); a.exposed = Math.max(0, a.exposed - STEP); if (this.ticks % 15 === 0) { a.past.push({ x: p.x, y: p.y, z: p.z, hp: a.hp, sh: a.shield }); if (a.past.length > 16) a.past.shift(); } if (relic === 'bell' && (a.tollT -= STEP) <= 0) { a.tollT = 38 + Math.random() * 14; this.toll(p.clone(), 3); }
+    if (a.gateT > 0) { if (relic !== 'key' || Math.hypot(a.f.vel.x, a.f.vel.z) > 1.2 || a.sinceHit < 0.1) { a.gateT = 0; a.relicT = 4; a.send({ t: 'note', m: '门合上了', c: '#e09070' }); } else if ((a.gateT += STEP) >= 5) { a.gear.r = null; const keep = a.bag.filter(() => Math.random() < 0.5); a.bag = keep.length || !a.bag.length ? keep : [a.bag[0]]; this.settle(a, true, '穿过银钥匙之门离开，一半的东西留在了门里'); for (const x of this.agents) if (x !== a) x.send({ t: 'gone', id: a.id, how: 'out', p: v3(p), a: '', b: a.name, h: '', you: 0 }); return; } }
+    if (a.f.running && (a.loudT -= STEP) <= 0) { a.loudT = 0.6; this.noise(a, 10); } // 奔跑的脚步会惊动附近的怪物
     if (a.medT > 0 && (a.medT -= STEP) <= 0) {
-      a.medT = 0; const i = a.bag.findIndex(x => ITEMS[x[1]].kind === a.medKind); if (i >= 0) { a.bag.splice(i, 1); if (a.medKind === 'med') a.hp = Math.min(m.hp, a.hp + PLAYER.medHeal * m.medHeal); else a.san = Math.min(100, a.san + PLAYER.tonicSan * m.medHeal); a.send({ t: 'fx', k: 'heal', p: v3(p), id: a.id }); this.sendInv(a); }
+      a.medT = 0; const i = a.bag.findIndex(x => ITEMS[x[1]].kind === a.medKind); if (i >= 0) { a.bag.splice(i, 1); if (a.medKind === 'med') a.hp = Math.min(m.hp, a.hp + PLAYER.medHeal * m.medHeal); else a.san = Math.min(a.sanMax, a.san + PLAYER.tonicSan * m.medHeal); a.send({ t: 'fx', k: 'heal', p: v3(p), id: a.id }); this.sendInv(a); }
     }
     // 理智：黑暗、怪物和禁忌遗物会消耗它，灯光能让人平静
-    let near = 0; for (const q of this.monsters) { const d = q.pos.distanceTo(p); if (d < SANITY.nearDist) near = Math.max(near, q.def.fear * (1 - d / SANITY.nearDist)); } a.dread = near; const lit = this.world.lit(p.x, p.z), bad = (SANITY.drain * (lit ? 0 : 1) + near * SANITY.near + madness(a.bag.map(i => i[1])) / 60) * m.calm; a.san = clamp(a.san + ((lit && near < 0.3 ? SANITY.light : 0) - bad) * STEP, 0, 100); if (a.san <= 0) { a.hp -= SANITY.broken * STEP; if (a.hp <= 0) { a.hp = 0.01; this.hurt(a, 1, p, null, null, true); if (!a.alive) return; } }
+    let near = 0; for (const q of this.monsters) { const d = q.pos.distanceTo(p); if (d < SANITY.nearDist) near = Math.max(near, q.def.fear * (1 - d / SANITY.nearDist)); } a.dread = near; const on = this.world.lit(p.x, p.z), ember = relic === 'ember', lit = on && relic !== 'tide', bad = (SANITY.drain * (on || ember ? 0 : 1) + near * SANITY.near + madness([...a.bag.map(i => i[1]), ...(a.gear.r ? [a.gear.r] : [])]) / 60) * m.calm; a.san = clamp(a.san + ((lit && near < 0.3 ? SANITY.light : ember && near < 0.3 ? 0.25 : 0) - bad) * STEP, 0, a.sanMax); if (a.san <= 0) { a.hp -= SANITY.broken * STEP; if (a.hp <= 0) { a.hp = 0.01; this.hurt(a, 1, p, null, null, true); if (!a.alive) return; } }
     if (a.slam) { const v = a.f.vel, e = a.f.chest(), d = new V(v.x, 0, v.z), l = d.length(); if ((a.slam.t -= STEP) <= 0 || l < 3) a.slam = null; else if (this.world.ray(e, d.divideScalar(l), 0.75)) { const by = a.slam.by; a.slam = null; this.field({ t: 'boom', p: v3(e), r: 2.4, k: 'wall' }); const r = this.strike(by, a, SPELL.punch.wall); by.send({ t: 'hit', hits: [[...v3(e), Math.round(r.n), r.dead ? 2 : 1]] }); if (a.alive) this.stagger(a, 0.8); else return; } }
     if (p.y < -2.5) { const q = this.world.shore(p); a.f.teleport(q.x, 0.1, q.z); a.f.vel.set(0, 0, 0); this.scare(a, 18); a.send({ t: 'note', m: '有什么东西把你从海里推了上来……', c: '#7fb0c0' }); this.hurt(a, 30, p, null, null, true); if (!a.alive) return; }
     if (a.open && !this.reach(a, a.open)) { a.open = null; a.send({ t: 'shut' }); }
@@ -333,15 +358,18 @@ export class Room {
   }
 
   // ---------- 怪物与场地效果 ----------
-  private spawn(kind: MonsterId, home: { x: number; z: number }, roam: number, near = roam) { const p = this.world.nav.randomNear(home.x, home.z, 0, near) ?? home, m = new Monster(this.uid++, kind, p, home, roam, 1 + this.threat * THREAT.hp, 1 + this.threat * THREAT.damage); this.monsters.push(m); return m; }
+  private spawn(kind: MonsterId, home: { x: number; z: number }, roam: number, near = roam) { const p = this.world.nav.randomNear(home.x, home.z, 0, near) ?? home, m = new Monster(this.uid++, kind, p, home, roam, (1 + this.threat * THREAT.hp) * TIER_HP[this.opts.diff], (1 + this.threat * THREAT.damage) * TIER_DMG[this.opts.diff]); this.monsters.push(m); return m; }
   private readonly ctx: MonsterCtx = {
     world: this.world, prey: [],
     claw: m => { const reach = m.def.melee; if (m.kind !== 'deep') this.field({ t: 'boom', p: v3(m.pos.clone().add(new V(Math.sin(m.yaw) * reach * 0.55, 0, Math.cos(m.yaw) * reach * 0.55))), r: reach * 0.75, k: 'wall' }); for (const a of this.living) { const dx = a.f.pos.x - m.pos.x, dz = a.f.pos.z - m.pos.z, d = Math.hypot(dx, dz); if (d > reach + 0.4 || a.f.pos.y > 2.4 * m.def.scale || (d > 1.2 && (dx * Math.sin(m.yaw) + dz * Math.cos(m.yaw)) / d < 0.25) || !this.world.sees(m.chest, a.f.chest())) continue; const hp = a.sinceHit; this.hurt(a, m.def.damage * m.damageMul, m.pos, null, m); if (a.alive && a.sinceHit === 0 && hp >= 0) { this.scare(a, 5 * m.def.fear); if (m.kind !== 'deep') this.push(a, dx, dz, m.boss ? 12 : 8, null, 5); } } },
+    pounce: (m, id) => { const a = this.living.find(x => x.id === id); if (!a) return; const was = a.hp + a.shield + a.armor; this.hurt(a, m.def.pounce * m.damageMul, m.pos, null, m); if (a.alive && a.hp + a.shield + a.armor < was) { this.scare(a, 9 * m.def.fear); this.push(a, a.f.pos.x - m.pos.x, a.f.pos.z - m.pos.z, 9, null, 4); this.stagger(a, 0.25); } },
+    sound: (m, k) => { for (const a of this.agents) if (a.member && Math.hypot(a.f.pos.x - m.pos.x, a.f.pos.z - m.pos.z) < 45) a.send({ t: 'cry', k, m: MONSTER_IDS.indexOf(m.kind), x: Math.round(m.pos.x), z: Math.round(m.pos.z) }); }, busy: id => this.monsters.reduce((n, m) => n + +(m.state === 'combat' && m.target === id && m.def.melee > 0), 0),
     spit: (m, from, dir) => { const o: Orb = { n: this.uid++, k: m.boss ? 4 : 3, team: -1, by: null, mon: m, p: from, d: dir, speed: m.def.bolt, life: 2.4, dmg: (m.boss ? 24 : m.def.damage) * m.damageMul, turn: m.boss ? 0 : 0.5, tg: m.target }; this.orbs.push(o); this.field({ t: 'orb', n: o.n, id: m.id, k: o.k, p: v3(from), v: v3(dir.clone().multiplyScalar(o.speed)), tg: o.tg }); },
     howl: m => { this.field({ t: 'boom', p: v3(m.pos), r: 14, k: 'howl' }); for (const a of this.living) { const d = m.pos.clone().sub(a.f.pos).setY(0), l = d.length(); if (l > 14 || !this.world.sees(m.eye, a.f.eye())) continue; this.scare(a, 14); if (l > 4) this.push(a, d.x, d.z, 9, null, 4); } }, // 尖啸：把周围的人拖向自己并重创理智
   };
   private moveMonsters() {
-    this.ctx.prey = this.living.map(a => ({ id: a.id, eye: a.f.eye(), cloaked: a.f.cloakT > 0 && !this.zones.some(z => z.k === 'light' && z.team !== a.team && z.p.distanceTo(a.f.pos) < z.r), detect: (a.augs.has('greed') ? 1.25 : 1) * (a.san < 30 ? 1.35 : 1) }));
+    this.ctx.prey = this.living.map(a => ({ id: a.id, eye: a.f.eye(), cloaked: a.f.cloakT > 0 && !this.zones.some(z => z.k === 'light' && z.team !== a.team && z.p.distanceTo(a.f.pos) < z.r), detect: (a.augs.has('greed') ? 1.25 : 1) * (a.san < 30 ? 1.35 : 1) * (a.quiet ? STEALTH.detect : a.f.running ? STEALTH.run : 1) * (a.relic === 'ember' ? 1.6 : 1), fx: -Math.sin(a.f.yaw), fz: -Math.cos(a.f.yaw), weak: a.san < 30, hidden: a.relic === 'mask' && a.exposed <= 0 }));
+    this.tolls = this.tolls.filter(q => { if (Math.floor(q.left * 2) !== Math.floor((q.left - STEP) * 2)) for (const m of this.monsters) if (!m.boss && Math.hypot(m.pos.x - q.p.x, m.pos.z - q.p.z) < 35) m.lured(q.p); return (q.left -= STEP) > 0; });
     for (const m of [...this.monsters]) { if (m.hp <= 0) continue; m.update(STEP, this.ctx); if (m.slammed) { m.slammed = false; const by = m.slammedBy; if (by?.alive) { this.field({ t: 'boom', p: v3(m.chest), r: 2.4, k: 'wall' }); const r = this.strike(by, m, SPELL.punch.wall); by.send({ t: 'hit', hits: [[...v3(m.chest), Math.round(r.n), r.dead ? 2 : 1]] }); m.stagger(1); } m.slammedBy = null; } m.track.push({ ts: this.time, p: m.pos.clone() }); if (m.track.length > 40) m.track.shift(); }
   }
   private fields() {
@@ -349,7 +377,7 @@ export class Room {
     const live = this.zones; this.zones = []; this.nested = true; // 持续伤害不触发“每第 N 次命中”类契约
     const keep = live.filter(z => {
       z.left -= STEP; z.age += STEP; const beat = (z.tick -= STEP) <= 0; if (beat) z.tick = 0.25;
-      if (z.k === 'light') for (const a of this.living) { if (a.f.pos.distanceTo(z.p) > z.r) continue; if (a.team === z.team) { a.hp = Math.min(a.f.mods.hp, a.hp + 20 * STEP); a.san = Math.min(100, a.san + 9 * STEP); } else if (a.f.cloakT > 0) a.f.cloakT = 0; }
+      if (z.k === 'light') for (const a of this.living) { if (a.f.pos.distanceTo(z.p) > z.r) continue; if (a.team === z.team) { a.hp = Math.min(a.f.mods.hp, a.hp + 20 * STEP); a.san = Math.min(a.sanMax, a.san + 9 * STEP); } else if (a.f.cloakT > 0) a.f.cloakT = 0; }
       else { const eye = z.k === 'eye'; for (const t of this.foesOf(z.team)) { const d = z.p.clone().sub(t.c), l = Math.hypot(d.x, d.z); if (l > z.r + 0.3 * t.s || Math.abs(d.y) > 4) continue;
         if (eye) { if (t.x instanceof Agent) { if (l > 1.2) { t.x.f.vel.x += (d.x / l) * 46 * STEP; t.x.f.vel.z += (d.z / l) * 46 * STEP; t.x.f.slowT = 0.3; } } else if (l > 1.2 && !t.x.boss) { const nx = t.x.pos.x + (d.x / l) * 5.5 * STEP, nz = t.x.pos.z + (d.z / l) * 5.5 * STEP; if (this.world.nav.isFree(nx, nz)) { t.x.pos.x = nx; t.x.pos.z = nz; } } } else if (z.age < 1.8) { if (t.x instanceof Agent) t.x.f.rootT = Math.max(t.x.f.rootT, 0.15); else if (!t.x.boss) t.x.rootT = 0.15; } else if (t.x instanceof Agent) t.x.f.slowT = 0.2; else t.x.slowT = 0.2;
         if (beat) { const r = this.strike(z.by, t.x, (eye ? 44 : 26) * 0.25, z.p); z.by.send({ t: 'hit', hits: [[...v3(t.c), Math.max(1, Math.round(r.n)), r.dead ? 2 : 0]] }); if (t.x instanceof Agent) this.scare(t.x, eye ? 1.5 : 0.8); } } } return z.left > 0;
@@ -358,18 +386,23 @@ export class Room {
   private reveal() {
     for (const b of new Set(this.living.map(a => a.open))) { if (!b || b.revealed >= b.items.length) continue; b.t += STEP * Math.max(...this.living.filter(a => a.open === b).map(a => a.f.mods.search)); if (b.t > MATCH.searchTime) { b.t = 0; b.revealed++; this.sendBox(b); } }
   }
+  /** 导演：太久没有动静，就让什么东西开始跟踪你；刚挨过一顿打则多给一点喘息 */
+  private pace(t: number) {
+    for (const a of this.living) { if (!a.member) continue; if (a.sinceHit < 5 || a.exposed > 4) { a.calm = a.hp < a.f.mods.hp * 0.4 ? -PACE.relief : Math.min(0, a.calm); continue; } if ((a.calm += STEP) < Math.max(PACE.min, PACE.gap - (t / 60) * PACE.step) * PACE.diff[this.opts.diff] * (a.san < 35 ? 0.8 : 1) || this.monsters.length >= MATCH.monsterCap) continue; a.calm = 0;
+      const n = t > 330 ? 2 + +(Math.random() < 0.4) : t > 200 ? 1 + +(Math.random() < 0.6) : 1, kind: MonsterId = t > 420 && Math.random() < 0.25 ? 'brute' : 'deep'; for (let i = 0, k = 0; i < 26 && k < n; i++) { const p = this.world.nav.randomNear(a.f.pos.x, a.f.pos.z, 17, 32); if (!p || this.living.some(x => this.world.sees(x.f.eye(), new V(p.x, 1.5, p.z)))) continue; const w = this.world.nav.path(p, a.f.pos).at(-1); if (!w || Math.hypot(w.x - a.f.pos.x, w.z - a.f.pos.z) > 3) continue; k++; this.spawn(k > 1 ? 'deep' : kind, p, 8, 0.1).stalkOn(a.id, a.f.eye()); } }
+  }
   /** 威胁升级、追兵和空投 */
   private director() {
-    const t = MATCH.time - this.left;
+    const t = MATCH.time - this.left; this.pace(t);
     if (this.threat < MATCH.threatMax && t >= (this.threat + 1) * MATCH.threatStep) {
       this.threat++; this.field({ t: 'threat', n: this.threat }); for (const b of this.boxes) if (b.fresh) b.items.push(this.item(rollLoot(Math.min(3, b.info.tier + 1), 1)[0]));
-      const prey = this.living[Math.floor(Math.random() * this.living.length)], kinds: MonsterId[] = this.threat >= 3 ? ['brute', 'deep', 'deep', 'cult'] : ['deep', 'cult', 'deep'];
+      const prey = this.living[Math.floor(Math.random() * this.living.length)], kinds: MonsterId[] = this.threat >= 4 ? ['brute', 'deep', 'deep'] : this.threat >= 2 ? ['deep', 'deep', 'cult'] : ['deep', 'cult'];
       if (prey) for (const k of kinds) { if (this.monsters.length >= MATCH.monsterCap) break; const z = this.world.lairs.filter(z => !z.kinds.includes('shog') && !this.living.some(a => Math.hypot(a.f.pos.x - z.p.x, a.f.pos.z - z.p.z) < 22 || this.world.sees(a.f.eye(), new V(z.p.x, 1.6, z.p.z)))); if (!z.length) break; const s = z[Math.floor(Math.random() * z.length)]; this.spawn(k, s.p, s.r).alert(prey.f.pos); }
     }
     if (!this.opened && this.extractOpen) { this.opened = true; this.field({ t: 'note', m: '撤离点已开放', c: '#7dffb0', big: true }); }
     for (const d of this.drops) {
       if (!d.eta && t >= d.at) { d.eta = 15; this.field({ t: 'drop', x: d.x, z: d.z, eta: d.eta }); this.field({ t: 'note', m: '天上有东西正在降临……地图上已标出位置', c: '#ffcf6b', big: true }); }
-      if (d.eta > 0 && (d.eta -= STEP) <= 0) { d.eta = -1; this.field({ t: 'boxAdd', b: this.addBox('星之祭品', 3, new V(d.x, 0, d.z), rollLoot(3, 5), 2).info }); }
+      if (d.eta > 0 && (d.eta -= STEP) <= 0) { d.eta = -1; this.field({ t: 'boxAdd', b: this.addBox('星之祭品', 3, new V(d.x, 0, d.z), [...rollLoot(3, 4), `r_${RELIC_IDS[Math.floor(Math.random() * RELIC_IDS.length)]}`], 2).info }); }
     }
   }
   private ambush(p: { x: number; z: number }, a: Agent) { for (let i = 0; i < 2 && this.monsters.length < MATCH.monsterCap; i++) { const q = this.world.nav.randomNear(p.x * 0.55, p.z * 0.55, 0, 7); if (q && !this.world.sees(a.f.eye(), new V(q.x, 1.6, q.z))) this.spawn('deep', q, 4, 1).alert(a.f.pos); } }
@@ -384,14 +417,14 @@ export class Room {
     const marks: [number, number, number][] = this.living.filter(a => a.augs.has('greed') && a.value > 2000).map(a => [a.id, a.f.pos.x, a.f.pos.z]);
     for (const v of this.agents) {
       if (!v.member?.online) continue; const seen = v.alive ? v : this.living.find(x => x.team === v.team) ?? (v.killer?.alive ? v.killer : this.living[0]); if (!seen) continue;
-      const f = seen.f, rev = f.hunting, ps: Pose[] = [], ms: MonsterPose[] = [];
+      const f = seen.f, rev = f.hunting, eyes = seen.relic === 'eye', ps: Pose[] = [], ms: MonsterPose[] = [];
       for (const x of this.living) {
-        if (x === v) continue; const ally = x.team === v.team, d = x.f.pos.distanceTo(f.pos), r = rev && d < 60; if (!ally && !r && x !== seen && !this.visible(seen, x.id, x.f.pos, 1.5, 20)) continue; const g = x.f;
+        if (x === v) continue; const ally = x.team === v.team, d = x.f.pos.distanceTo(f.pos), r = (rev && d < 60) || (eyes && d < 24); if (!ally && !r && x !== seen && !this.visible(seen, x.id, x.f.pos, 1.5, 20)) continue; const g = x.f;
         ps.push([x.id, r3(g.pos.x), r3(g.pos.y), r3(g.pos.z), r3(g.yaw), r3(g.pitch), (g.cloakT > 0 ? FLAG.cloak : 0) | (x.invul > 0 ? FLAG.invul : 0) | (g.ultT > 0 ? FLAG.ult : 0) | (r && !ally ? FLAG.reveal : 0) | (ally ? FLAG.ally : 0) | (g.slowT > 0 ? FLAG.slow : 0) | (g.blocking ? FLAG.block : 0) | (g.hero === 'rivet' && g.altT > 0 ? FLAG.charge : 0) | (g.rageT > 0 ? FLAG.rage : 0) | (g.stunT > 0 ? FLAG.stun : 0) | (g.hero === 'lantern' && g.altT > 0.3 ? FLAG.beam : 0) | (g.rootT > 0 ? FLAG.root : 0), r3((x.hp + x.shield + x.armor) / (g.mods.hp + g.mods.shield + x.armorMax))]);
       }
-      for (const m of this.monsters) { const r = rev && m.pos.distanceTo(f.pos) < 60; if (!r && !this.visible(seen, m.id, m.pos, 1.5 * m.def.scale, 18)) continue; ms.push([m.id, MONSTER_IDS.indexOf(m.kind), r3(m.pos.x), r3(m.pos.z), r3(m.yaw), r3(m.hp / m.maxHp), (m.windT > 0 ? 1 : 0) | (r ? 8 : 0) | (m.stunT > 0 ? FLAG.stun : 0) | (m.rootT > 0 ? FLAG.root : 0)]); }
+      for (const m of this.monsters) { const dm = m.pos.distanceTo(f.pos), r = (rev && dm < 60) || (eyes && dm < 24); if (!r && !this.visible(seen, m.id, m.pos, 1.5 * m.def.scale, 18)) continue; ms.push([m.id, MONSTER_IDS.indexOf(m.kind), r3(m.pos.x), r3(m.pos.z), r3(m.yaw), r3(m.hp / m.maxHp), (m.windT > 0 ? 1 : 0) | (m.state !== 'patrol' ? 2 : 0) | (m.state === 'stalk' ? 4 : 0) | (r ? 8 : 0) | (m.leapT > 0 ? 16 : 0) | (m.tiredT > 0.4 ? 32 : 0) | (m.pouncing ? 64 : 0) | (m.stunT > 0 ? FLAG.stun : 0) | (m.rootT > 0 ? FLAG.root : 0)]); }
       v.send({ t: 's', ts: this.time, ack: v.ack, left: r3(this.left), sp: v.alive ? 0 : seen.id, ps, ms, mk: marks.filter(k => k[0] !== v.id && Math.hypot(k[1] - f.pos.x, k[2] - f.pos.z) < 50).map(k => [k[0], Math.round(k[1]), Math.round(k[2])]),
-        me: v.alive ? { f: f.snap(), hp: [r3(v.hp), r3(v.shield), r3(v.armor)], mx: [f.mods.hp, f.mods.shield, v.armorMax], san: r3(v.san), dread: r3(v.dread), med: [r3(v.medT), r3(v.medMax)], ex: [r3(v.extractT), r3(MATCH.extractHold * f.mods.extract)], k: v.kills, lv: v.level, xp: r3(v.xp / xpNeed(v.level)), inv: v.invul > 0 } : null });
+        me: v.alive ? { f: f.snap(), hp: [r3(v.hp), r3(v.shield), r3(v.armor)], mx: [f.mods.hp, f.mods.shield, v.armorMax], san: r3(v.san), dread: r3(v.dread), med: [r3(v.medT), r3(v.medMax)], ex: [r3(v.extractT), r3(MATCH.extractHold * f.mods.extract)], k: v.kills, rl: [r3(v.relicT), v.relic ? RELICS[v.relic].cd : 0, r3(v.gateT / 5)], lv: v.level, xp: r3(v.xp / xpNeed(v.level)), inv: v.invul > 0 } : null });
     }
   }
 }

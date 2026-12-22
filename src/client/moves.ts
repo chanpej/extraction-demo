@@ -25,7 +25,7 @@ const SW: Record<'warden' | 'rivet', Key[][]> = {
 };
 const BLOCK: Hand = H(0.24, -0.16, 0.42, -0.92, 0.34, 0.12, 0, 0.1, 1), GUARD_L: Hand = H(-0.2, -0.05, 0.46, -0.92, 0.34, 0.12, 0, 0.1, 1);
 export type ActKind = 'swing' | 'cast' | 'punch' | 'hook' | 'skill' | 'claw' | 'none';
-export interface Hold { block: boolean; charge: boolean; beam: boolean; wind: boolean; chant: boolean }
+export interface Hold { block: boolean; charge: boolean; beam: boolean; wind: boolean; chant: boolean; stalk?: boolean; coil?: boolean; leap?: boolean; tired?: boolean; still?: boolean }
 export const FREE: Hold = { block: false, charge: false, beam: false, wind: false, chant: false };
 
 const mixH = (a: Hand, b: Hand, k: number) => a.map((v, i) => v + (b[i] - v) * k) as Hand;
@@ -48,10 +48,15 @@ export function pose(hero: HeroId, kind: ActKind, n: number, t: number, h: Hold)
 }
 /** 怪物手臂 */
 export function beastPose(kind: MonsterId, act: ActKind, t: number, h: Hold, idle: number): Pose {
-  const s = Math.sin(idle * 1.7) * 0.03, p: Pose = { r: H(0.34, -0.62 + s, 0.34, -0.7, 0.2, 0.3, 0.1, -0.7, 0.7), l: H(-0.34, -0.66 - s, 0.3, 0.7, 0.2, 0.3, -0.1, -0.7, 0.7), open: [0.5, 0.5], lunge: 0, twist: Math.sin(idle * 0.9) * 0.08 };
+  const s = Math.sin(idle * 1.7) * 0.03, p: Pose = { r: H(0.26, -0.78 + s, 0.4, -0.5, 0.5, 0.4, -0.1, -0.75, 0.65), l: H(-0.26, -0.82 - s, 0.34, 0.5, 0.5, 0.4, 0.1, -0.75, 0.65), open: [0.55, 0.55], lunge: 0, twist: Math.sin(idle * 0.9) * 0.1 };
   if (kind === 'cult') { p.r = H(0.16, -0.36, 0.34, -1, 0.1, 0.2, -0.3, 0.7, 0.6); p.l = H(-0.16, -0.36, 0.34, 1, 0.1, 0.2, 0.3, 0.7, 0.6); if (h.wind) { p.r = H(0.3, 0.12 + s, 0.42, -1, 0.1, 0.2, 0.2, 0.95, 0.2); p.l = H(-0.3, 0.12 - s, 0.42, 1, 0.1, 0.2, -0.2, 0.95, 0.2); } if (act === 'cast' && t < 0.3) p.r = H(0.08, -0.08, 0.66, -1, 0, 0.1, 0, 0.7, 0.7); return p; }
-  if (h.wind) { p.r = H(0.4, 0.22, 0.02, -0.5, 0.2, 0.8, 0.1, 0.9, 0.3); p.l = H(-0.42, 0.05, 0.1, 0.5, 0.2, 0.8, -0.1, 0.9, 0.3); p.twist = 0.5; p.lunge = -0.15; }
-  if (act === 'claw' && t < 0.35) { const k = Math.min(1, t / 0.11); p.r = mixH(H(0.4, 0.2, 0.1, -0.5, 0.2, 0.8, 0.1, 0.9, 0.3), H(-0.22, -0.42, 0.66, -0.7, 0.4, 0.2, -0.4, -0.5, 0.8), k); p.l = mixH(H(-0.4, 0.05, 0.15, 0.5, 0.2, 0.8, -0.1, 0.9, 0.3), H(0.12, -0.5, 0.6, 0.7, 0.4, 0.2, 0.4, -0.5, 0.8), Math.max(0, k * 1.2 - 0.2)); p.twist = 0.5 - k; p.lunge = 0.3 * k; }
+  if (h.still) { p.r = H(0.06, -0.72, 0.1, -0.2, 0.9, 0.2, 0, -0.9, 0.3); p.l = H(-0.06, -0.78, 0.08, 0.2, 0.9, 0.2, 0, -0.9, 0.3); p.open = [0, 0]; p.twist = 0; return p; }
+  if (h.stalk) { const w = Math.sin(idle * 3.1) * 0.09; p.r = H(0.32, -0.74 + w, 0.52, -0.6, 0.6, 0.2, -0.1, -0.45, 0.9); p.l = H(-0.32, -0.74 - w, 0.46, 0.6, 0.6, 0.2, 0.1, -0.45, 0.9); p.open = [0.95, 0.95]; }
+  if (h.tired) { p.r = H(0.24, -0.92, 0.3, -0.3, 0.6, 0.5, 0, -0.95, 0.2); p.l = H(-0.22, -0.95, 0.28, 0.3, 0.6, 0.5, 0, -0.95, 0.2); p.lunge = 0.15; }
+  if (h.coil) { p.r = H(0.42, -0.66, -0.3, -0.4, 0.5, 0.6, 0.3, -0.5, 0.7); p.l = H(-0.42, -0.66, -0.3, 0.4, 0.5, 0.6, -0.3, -0.5, 0.7); p.open = [1, 1]; p.lunge = 0.1; }
+  else if (h.leap) { p.r = H(0.2, -0.1, 0.78, -0.8, 0.3, 0.1, 0, 0.25, 1); p.l = H(-0.2, -0.16, 0.78, 0.8, 0.3, 0.1, 0, 0.25, 1); p.open = [1, 1]; p.lunge = 0.35; }
+  else if (h.wind) { p.r = H(0.52, -0.12, -0.12, -0.3, 0.7, 0.5, 0.7, 0.2, 0.6); p.l = H(-0.2, -0.5, 0.46, 0.7, 0.4, 0.2, 0.1, -0.2, 0.9); p.open = [1, 0.8]; p.twist = 0.75; p.lunge = -0.08; }
+  if (act === 'claw' && t < 0.4) { const k = Math.min(1, t / 0.12); p.r = mixH(H(0.52, -0.1, 0.1, -0.3, 0.7, 0.5, 0.7, 0.2, 0.6), H(-0.34, -0.5, 0.56, -0.6, 0.6, 0.1, -0.8, -0.3, 0.4), k); p.twist = 0.75 - 1.4 * k; p.lunge = 0.32 * k; p.open = [1, 0.8]; }
   return p;
 }
 const X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), B = new THREE.Vector3(), K = new THREE.Vector3(), M = new THREE.Matrix4();

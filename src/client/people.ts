@@ -11,12 +11,12 @@ import { Tentacles, type Limb } from './tentacle';
 let A: Assets | null = null; const coats = new Map<string, THREE.BufferGeometry>();
 export const setPeople = (a: Assets) => { A = a; };
 /** 载入时提前雕好所有造型，避免对局中卡顿；分帧进行 */
-export async function sculptAll(step: () => Promise<void>) { for (const id of [...Object.keys(LOOKS), 'deep', 'brute', 'cult']) { coat(id); await step(); } blob(); }
+export async function sculptAll(step: () => Promise<void>) { for (const id of [...Object.keys(LOOKS), 'deep', 'brute', 'cult', 'lure']) { coat(id); await step(); } blob(); }
 const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), clamp = THREE.MathUtils.clamp, DISC = new THREE.CircleGeometry(0.42, 24).rotateX(-Math.PI / 2);
 const v1 = V(), v2 = V(), v4 = V(), q1 = Q(), q2 = Q(), q3 = Q();
 type Bones = Record<string, THREE.Bone>;
 export interface Motion { vx: number; vz: number; yaw: number; pitch: number; air: boolean; hold: Hold }
-export interface Body { readonly root: THREE.Group; readonly scale: number; update(dt: number, m: Motion): void; act(k: ActKind, n?: number): void; hit(): void; setXray(v: boolean, c?: number): void; setCloak(k: number): void; hand(out: THREE.Vector3): THREE.Vector3; blade(): { a: THREE.Vector3; b: THREE.Vector3 } | null; die(push: THREE.Vector3): void; corpse(dt: number): boolean; dispose(): void }
+export interface Body { readonly root: THREE.Group; readonly scale: number; update(dt: number, m: Motion): void; act(k: ActKind, n?: number): void; /** at 是命中点，dir 是受力方向 */ hit(at?: THREE.Vector3, dir?: THREE.Vector3, heavy?: boolean): void; setXray(v: boolean, c?: number): void; setCloak(k: number): void; hand(out: THREE.Vector3): THREE.Vector3; blade(): { a: THREE.Vector3; b: THREE.Vector3 } | null; die(push: THREE.Vector3): void; corpse(dt: number): boolean; dispose(): void }
 
 // ---------- 骨骼与反向动力学 ----------
 function turn(b: THREE.Bone, q: THREE.Quaternion) { b.parent!.getWorldQuaternion(q1); q2.copy(q1).invert().multiply(q).multiply(q1); b.quaternion.premultiply(q2); }
@@ -38,15 +38,16 @@ const smooth = (a: Pose, b: Pose, k: number) => { for (let i = 0; i < 9; i++) { 
 // ---------- 材质 ----------
 /** 布、皮革、金属、湿皮共用一个材质：顶点色的 alpha 记录质地，超过 1 的颜色自发光 */
 function skin(kind: 'cloth' | 'fish', probe: Probe = NOPROBE) {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 }), hit = { value: 0 }, n = kind === 'fish' ? A!.tex.cobble.n : A!.tex.sand.n, d = kind === 'fish' ? A!.tex.cobble.c : A!.tex.sand.c, f = kind === 'fish' ? 5.5 : 4.2; m.userData.hit = hit; m.customProgramCacheKey = () => `skin-${kind}-${probe === NOPROBE}`;
-  m.onBeforeCompile = s => { applyGI(s, probe); Object.assign(s.uniforms, { sN: { value: n }, sD: { value: d }, sH: hit }); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vO,vON;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvO=position; vON=normal;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vO,vON; uniform sampler2D sN,sD; uniform float sH; vec3 sT; float sM,sG;').replace('#include <color_fragment>', `
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 }), hit = { value: 0 }, life = { value: 1 }, wounds = { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, -9, 0, 0)) }, n = kind === 'fish' ? A!.tex.cobble.n : A!.tex.sand.n, d = kind === 'fish' ? A!.tex.cobble.c : A!.tex.sand.c, f = kind === 'fish' ? 5.5 : 4.2; m.userData.hit = hit; m.userData.wounds = wounds; m.userData.life = life; m.customProgramCacheKey = () => `skin-${kind}-${probe === NOPROBE}`;
+  m.onBeforeCompile = s => { applyGI(s, probe); Object.assign(s.uniforms, { sN: { value: n }, sD: { value: d }, sH: hit, sW: wounds, sL: life }); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vO,vON;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvO=position; vON=normal;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vO,vON; uniform sampler2D sN,sD; uniform float sH,sL; uniform vec4 sW[4]; vec3 sT; float sM,sG,sB;').replace('#include <color_fragment>', `
       vec3 b=pow(abs(normalize(vON)),vec3(4.)); b/=b.x+b.y+b.z; vec3 o=vO*${f.toFixed(1)}; float g=(texture2D(sD,o.zy).g*b.x+texture2D(sD,o.xz).g*b.y+texture2D(sD,o.xy).g*b.z)*2.2, big=(texture2D(sD,o.zy*.23).g*b.x+texture2D(sD,o.xz*.23).g*b.y+texture2D(sD,o.xy*.23).g*b.z)*2.2; sM=vColor.a; float mx=max(vColor.r,max(vColor.g,vColor.b)); sG=smoothstep(1.02,1.3,mx); float met=smoothstep(.72,.95,sM);
       diffuseColor.rgb=vColor.rgb*mix(mix(${kind === 'fish' ? '.25,1.5' : '.6,1.25'},clamp(g*${kind === 'fish' ? '.62' : '.5'},0.,1.)),1.,sG)*mix(.6,1.25,clamp(big*.5,0.,1.)); diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.5,.62,.55),met*smoothstep(1.1,1.5,big)*.8);
+      sB=0.; for(int i=0;i<4;i++){ float wd=distance(vO,sW[i].xyz)+(g-1.)*.035+(big-1.)*.03; sB=max(sB,(1.-smoothstep(sW[i].w*.35,sW[i].w,wd))*step(.001,sW[i].w)); } diffuseColor.rgb=mix(diffuseColor.rgb,${kind === 'fish' ? 'vec3(.06,.10,.02)*(.6+g*.6)' : 'vec3(.12,.006,.008)*(.6+g*.6)'},sB*.92);
       vec3 n1=texture2D(sN,o.zy).xyz*2.-1.,n2=texture2D(sN,o.xz).xyz*2.-1.,n3=texture2D(sN,o.xy).xyz*2.-1.; sT=vec3(0.,n1.y,n1.x)*b.x+vec3(n2.x,0.,n2.y)*b.y+vec3(n3.xy,0.)*b.z;`)
-      .replace('#include <roughnessmap_fragment>', `float met2=smoothstep(.72,.95,sM); float roughnessFactor=clamp(mix(mix(.96,${kind === 'fish' ? '.36' : '.5'},smoothstep(.05,.45,sM)),.34,met2)+(g-1.)*.14,.14,1.);`).replace('#include <metalnessmap_fragment>', 'float metalnessFactor=met2*.92;')
+      .replace('#include <roughnessmap_fragment>', `float met2=smoothstep(.72,.95,sM); float roughnessFactor=clamp(mix(mix(.96,${kind === 'fish' ? '.36' : '.5'},smoothstep(.05,.45,sM)),.34,met2)+(g-1.)*.14-sB*.45,.12,1.);`).replace('#include <metalnessmap_fragment>', 'float metalnessFactor=met2*.92;')
       .replace('#include <normal_fragment_maps>', `vec3 dx=dFdx(vViewPosition),dy=dFdy(vViewPosition); normal=normalize(normal+(sT.x*dx/max(length(dx),1e-5)+sT.y*dy/max(length(dy),1e-5))*${kind === 'fish' ? '1.15' : '.4'}*(1.-met2*.6)*(1.-sG));`)
-      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\nfloat rim=pow(1.-abs(dot(normal,normalize(vViewPosition))),3.); totalEmissiveRadiance+=vColor.rgb*sG*1.3+vec3(.5,.07,.03)*sH*(.06+rim*.8)${kind === 'fish' ? '+vec3(.02,.05,.045)*rim' : ''};`); };
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\nfloat rim=pow(1.-abs(dot(normal,normalize(vViewPosition))),3.); diffuseColor.rgb*=sL; totalEmissiveRadiance+=vColor.rgb*sG*1.3*sL+${kind === 'fish' ? 'vec3(.22,.5,.12)' : 'vec3(.6,.06,.04)'}*sH*(sB*.9+rim*.12)${kind === 'fish' ? '+vec3(.02,.05,.045)*rim*sL' : ''};`); };
   return m;
 }
 /** 原贴图偏棕，先去色再染色；军靴和手套保留细节 */
@@ -57,7 +58,7 @@ function keep(o: THREE.SkinnedMesh, test: (n: string) => boolean) { const ok = n
 const under = new Map<string, THREE.BufferGeometry>();
 let boneList: string[] = [];
 function rig() { const model = SkeletonUtils.clone(A!.models.soldier.scene), bones: Bones = {}, skins: THREE.SkinnedMesh[] = []; model.traverse(o => { if (o instanceof THREE.Bone) bones[o.name.replace(/mixamorig:?/, '')] = o; if (o instanceof THREE.SkinnedMesh) skins.push(o); }); if (!boneList.length) boneList = Object.keys(bones); return { model, bones, skins }; }
-function coat(id: string) { let g = coats.get(id); if (!g) { if (!boneList.length) rig(); const p: Prim[] = id in LOOKS ? LOOKS[id as HeroId] : BEASTS[id as 'deep']; g = sculpt(p, id === 'brute' || id === 'deep' ? 0.0125 : 0.0135, boneList, ripple); coats.set(id, g); } return g; }
+function coat(id: string) { let g = coats.get(id); if (!g) { if (!boneList.length) rig(); const p: Prim[] = id in LOOKS ? LOOKS[id as HeroId] : BEASTS[id as 'deep']; g = sculpt(p, id in LOOKS || id === 'cult' ? 0.0135 : 0.0105, boneList, ripple); coats.set(id, g); } return g; }
 
 // ---------- 武器 ----------
 const HELD: Partial<Record<HeroId, { id: ModelId; s: number; y: number; tip: number; ry: number }>> = { warden: { id: 'antique_estoc', s: 0.86, y: 0, tip: 1.08, ry: 0 }, rivet: { id: 'ornate_war_hammer', s: 1.95, y: 0.02, tip: 1.02, ry: 0 } };
@@ -107,10 +108,12 @@ export class Hands {
   ends() { return this.gear?.ends() ?? null; }
 }
 
+/** 把命中点换算到绑定姿势，记成一处伤口 */
+function wound(m: THREE.Material, root: THREE.Object3D, at: THREE.Vector3, scale: number, i: number, heavy: boolean) { const p = at.clone().sub(root.position).applyAxisAngle(UP, -root.rotation.y).divideScalar(scale), w = (m.userData.wounds as { value: THREE.Vector4[] }).value[i % 4]; w.set(-clamp(p.x, -0.13, 0.13), clamp(p.y * 1.12, 0.95, 1.66), -clamp(p.z, -0.1, 0.13), heavy ? 0.2 : 0.13); }
 /** 有骨骼的角色：调查员、深潜者、祭司、邪教徒。腿部按实际位移播放走跑动画，双手由姿势表驱动 */
 export class Actor implements Body {
-  readonly root = new THREE.Group(); readonly scale: number; private model: THREE.Object3D; private bones: Bones; private mix: THREE.AnimationMixer; private anim: Record<'Idle' | 'Walk' | 'Run', THREE.AnimationAction>; private mats: THREE.Material[] = []; private skinMat: THREE.MeshStandardMaterial; private gear: Gear | null = null; private ghosts: THREE.SkinnedMesh[] = []; private xray = new THREE.MeshBasicMaterial({ color: 0xff4a3a, transparent: true, opacity: 0.35, depthTest: false, depthWrite: false }); private shadow: THREE.Mesh;
-  private leg = 0; private speed = 0; private air = 0; private flash = 0; private dead = -1; private fall = V(); private cur: Pose; private kind: ActKind = 'none'; private n = 0; private at = 9; private t = Math.random() * 9; private beast: MonsterId | null; private hero: HeroId | null;
+  readonly root = new THREE.Group(); readonly scale: number; private model: THREE.Object3D; private bones: Bones; private mix: THREE.AnimationMixer; private anim: Record<'Idle' | 'Walk' | 'Run', THREE.AnimationAction>; private mats: THREE.Material[] = []; private skinMat: THREE.MeshStandardMaterial; private gear: Gear | null = null; private ghosts: THREE.SkinnedMesh[] = []; private xray = new THREE.MeshBasicMaterial({ color: 0xff4a3a, transparent: true, opacity: 0.2, depthTest: false, depthWrite: false }); private shadow: THREE.Mesh;
+  private leg = 0; private speed = 0; private air = 0; private flash = 0; private crouch = 0.4; private flinch = 0; private flinchA = 0; private wi = 0; private dead = -1; private fall = V(); private cur: Pose; private kind: ActKind = 'none'; private n = 0; private at = 9; private t = Math.random() * 9; private beast: MonsterId | null; private hero: HeroId | null;
   constructor(id: HeroId | Exclude<MonsterId, 'shog'>) {
     this.hero = id in LOOKS ? (id as HeroId) : null; this.beast = this.hero ? null : (id as MonsterId); this.scale = this.beast ? MONSTERS[this.beast].scale : 1; const r = rig(); this.model = r.model; this.bones = r.bones; r.model.updateWorldMatrix(true, true); const list = boneList.map(n => r.bones[n]), skel = new THREE.Skeleton(list);
     this.skinMat = skin(this.beast && this.beast !== 'cult' ? 'fish' : 'cloth'); this.mats.push(this.skinMat); const body = new THREE.SkinnedMesh(coat(id), this.skinMat); this.root.add(body); body.bind(skel, new THREE.Matrix4()); const meshes: THREE.SkinnedMesh[] = [body];
@@ -121,7 +124,7 @@ export class Actor implements Body {
     this.cur = this.hero ? pose(this.hero, 'none', 0, 9, FREE) : beastPose(this.beast!, 'none', 9, FREE, 0);
   }
   act(k: ActKind, n = 0) { this.kind = k; this.n = n; this.at = 0; }
-  hit() { this.flash = 1; }
+  hit(at?: THREE.Vector3, dir?: THREE.Vector3, heavy = false) { this.flash = 1; if (at) wound(this.skinMat, this.root, at, this.scale, this.wi++, heavy); if (dir) { this.flinch = Math.min(1.4, this.flinch + (heavy ? 1.1 : 0.65)); this.flinchA = Math.atan2(dir.x, dir.z); } }
   setXray(v: boolean, color = 0xff4a3a) { this.xray.color.setHex(color); for (const g of this.ghosts) g.visible = v; }
   setCloak(k: number) { if (this.gear) this.gear.right.visible = this.gear.left.visible = k < 0.5; const t = k > 0.01; for (const m of this.mats) { if (m.userData.fixed ?? (m.userData.fixed = m.transparent && !t && m.opacity < 1)) continue; if (m.transparent !== t) { m.transparent = t; m.needsUpdate = true; } m.opacity = 1 - k * 0.94; } (this.shadow.material as THREE.MeshBasicMaterial).opacity = 0.5 * (1 - k); }
   hand(out: THREE.Vector3) { return this.bones.RightHand.getWorldPosition(out); }
@@ -129,12 +132,13 @@ export class Actor implements Body {
   update(dt: number, m: Motion) {
     if (this.dead >= 0) return; this.t += dt; this.at += dt; const k = (r: number) => 1 - Math.exp(-r * dt), S = this.scale, s = Math.sin(m.yaw), c = Math.cos(m.yaw), fwd = (m.vx * s + m.vz * c) / S, side = (m.vx * c - m.vz * s) / S, sp = Math.min(Math.hypot(fwd, side), 10); this.speed += (sp - this.speed) * k(12); this.flash = Math.max(0, this.flash - dt * 6); this.air += (+m.air - this.air) * k(10);
     let ang = sp > 0.5 ? Math.atan2(side, fwd) : 0, dir = 1; if (Math.abs(ang) > 1.75) { ang -= Math.sign(ang) * Math.PI; dir = -1; } this.leg += (clamp(ang, -1.2, 1.2) - this.leg) * k(9);
-    const v = this.speed, w = { Walk: clamp(v / 1.6, 0, 1) * clamp((4.2 - v) / 2, 0, 1), Run: clamp((v - 2.2) / 2, 0, 1), Idle: clamp(1 - v / 1.4, 0, 1) }, slow = 1 - this.air * 0.75; for (const n of ['Idle', 'Walk', 'Run'] as const) this.anim[n].setEffectiveWeight(Math.max(0.0001, w[n])); this.anim.Walk.setEffectiveTimeScale((dir * v * slow) / 1.55); this.anim.Run.setEffectiveTimeScale((dir * Math.max(v, 3) * slow) / 5.1); this.mix.update(dt);
+    const v = this.speed, w = { Walk: clamp(v / 1.6, 0, 1) * clamp((4.2 - v) / 2, 0, 1), Run: clamp((v - 2.2) / 2, 0, 1), Idle: clamp(1 - v / 1.4, 0, 1) }, slow = 1 - this.air * 0.75; for (const n of ['Idle', 'Walk', 'Run'] as const) this.anim[n].setEffectiveWeight(Math.max(0.0001, w[n])); this.anim.Walk.setEffectiveTimeScale((dir * v * slow) / 1.55); this.anim.Run.setEffectiveTimeScale((dir * Math.max(v, 3) * slow) / 5.1); this.mix.update(dt); this.flinch *= Math.exp(-7 * dt);
     const want = this.hero ? pose(this.hero, this.kind, this.n, this.at, m.hold) : beastPose(this.beast!, this.kind, this.at, m.hold, this.t); smooth(this.cur, want, k(this.at < 0.5 ? 38 : 14)); this.root.rotation.y = m.yaw + this.leg; this.root.updateWorldMatrix(true, true);
-    const pit = this.beast ? 0 : m.pitch, F = V().set(s * Math.cos(pit), Math.sin(pit), c * Math.cos(pit)), R = V().set(-c, 0, s), U = V().crossVectors(R, F).normalize(), fishy = this.beast === 'deep' || this.beast === 'brute', hunch = fishy ? 0.62 : this.beast ? 0.22 : 0.06;
-    const yawQ = Q().setFromAxisAngle(UP, (-this.leg - this.cur.twist * 0.8) / 3), pitchQ = Q().setFromAxisAngle(R, (pit * 0.75 - hunch - this.cur.lunge * 1.2) / 3); for (const n of ['Spine', 'Spine1', 'Spine2']) { const b = this.bones[n]; turn(b, yawQ); turn(b, pitchQ); b.updateWorldMatrix(false, true); } turn(this.bones.Head, Q().setFromAxisAngle(R, hunch * 0.9 + (fishy ? Math.sin(this.t * 2.3) * 0.06 : 0)).multiply(Q().setFromAxisAngle(UP, this.cur.twist * 0.8))); this.bones.Head.updateWorldMatrix(false, true);
+    const pit = this.beast ? 0 : m.pitch, F = V().set(s * Math.cos(pit), Math.sin(pit), c * Math.cos(pit)), R = V().set(-c, 0, s), U = V().crossVectors(R, F).normalize(), fishy = !!this.beast && this.beast !== 'cult', low = !fishy ? 0 : m.hold.coil ? 1.15 : m.hold.leap ? 0.25 : m.hold.stalk ? 0.95 : m.hold.tired ? 0.8 : m.hold.still ? 0 : this.beast === 'brute' ? 0.35 : 0.55; this.crouch += (low - this.crouch) * k(m.hold.coil || m.hold.leap ? 14 : 6); const cr = this.crouch, hunch = fishy ? (m.hold.still ? 0.12 : 0.62 + cr * 0.42) : this.beast ? 0.22 : 0.06;
+    if (fishy) { for (const sd of ['Left', 'Right']) { turn(this.bones[`${sd}UpLeg`], Q().setFromAxisAngle(R, cr * 0.95)); this.bones[`${sd}UpLeg`].updateWorldMatrix(false, true); turn(this.bones[`${sd}Leg`], Q().setFromAxisAngle(R, -cr * 1.5)); this.bones[`${sd}Leg`].updateWorldMatrix(false, true); turn(this.bones[`${sd}Foot`], Q().setFromAxisAngle(R, cr * 0.55)); } this.model.position.y = -0.43 * (1 - Math.cos(cr * 0.95)) - 0.45 * (1 - Math.cos(cr * 0.55)); this.root.updateWorldMatrix(true, true); }
+    const yawQ = Q().setFromAxisAngle(UP, (-this.leg - this.cur.twist * 0.8) / 3), pitchQ = Q().setFromAxisAngle(R, (pit * 0.75 - hunch - this.cur.lunge * 1.2) / 3).multiply(Q().setFromAxisAngle(v4.set(Math.cos(this.flinchA), 0, -Math.sin(this.flinchA)), this.flinch * 0.3)); for (const n of ['Spine', 'Spine1', 'Spine2']) { const b = this.bones[n]; turn(b, yawQ); turn(b, pitchQ); b.updateWorldMatrix(false, true); } turn(this.bones.Head, Q().setFromAxisAngle(R, hunch * (fishy ? 0.7 : 0.9) + (fishy ? Math.sin(this.t * 2.3) * 0.06 : 0)).multiply(Q().setFromAxisAngle(UP, this.cur.twist * 0.8))); this.bones.Head.updateWorldMatrix(false, true);
     const eye = this.bones.LeftArm.getWorldPosition(V()).add(this.bones.RightArm.getWorldPosition(V())).multiplyScalar(0.5).addScaledVector(U, 0.17 * S); curl(this.bones, 'Right', this.cur.open[0]); curl(this.bones, 'Left', this.cur.open[1]); const h = applyHands(this.bones, this.cur, eye, R, U, F, S);
-    if (this.gear) { const inv = this.root.getWorldQuaternion(Q()).invert(), L = (x: THREE.Vector3) => this.root.worldToLocal(x); L(h.r); L(h.l); h.rq.premultiply(inv); h.lq.premultiply(inv); this.gear.place(h, R.clone().applyQuaternion(inv), U.clone().applyQuaternion(inv), F.clone().applyQuaternion(inv), dt, this.t, 1); } (this.skinMat.userData.hit as { value: number }).value = this.flash;
+    if (this.gear) { const inv = this.root.getWorldQuaternion(Q()).invert(), L = (x: THREE.Vector3) => this.root.worldToLocal(x); L(h.r); L(h.l); h.rq.premultiply(inv); h.lq.premultiply(inv); this.gear.place(h, R.clone().applyQuaternion(inv), U.clone().applyQuaternion(inv), F.clone().applyQuaternion(inv), dt, this.t, 1); } (this.skinMat.userData.hit as { value: number }).value = this.flash; const lf = this.skinMat.userData.life as { value: number }; lf.value += ((m.hold.still ? 0.1 : 1) - lf.value) * k(9);
   }
   die(push: THREE.Vector3) { this.dead = 0; this.setXray(false); this.setCloak(0); this.fall.copy(push).setY(0).normalize(); for (const a of Object.values(this.anim)) a.paused = true; this.shadow.visible = false; (this.skinMat.userData.hit as { value: number }).value = 0; }
   corpse(dt: number) {
@@ -162,7 +166,8 @@ export class Shoggoth implements Body {
   }
   update(dt: number, m: Motion) { if (this.dead >= 0) return; this.t += dt; this.slam += dt; this.flash = Math.max(0, this.flash - dt * 6); this.wind += (+m.hold.wind - this.wind) * (1 - Math.exp(-7 * dt)); this.root.rotation.y = m.yaw; this.mat.userData.t.value = this.t * (1 + this.wind); this.mat.userData.w.value = this.wind; (this.mat.userData.hit as { value: number }).value = this.flash; this.big.set(1, this.slam < 0.35 ? 4.5 * (1 - this.slam / 0.6) : 1 - this.wind * 2.6); }
   act(k: ActKind) { if (k === 'claw' || k === 'cast') this.slam = 0; }
-  hit() { this.flash = 1; }
+  private wi = 0;
+  hit(at?: THREE.Vector3) { this.flash = 1; if (at) { const p = this.body.worldToLocal(at.clone()), w = (this.mat.userData.wounds as { value: THREE.Vector4[] }).value[this.wi++ % 4]; w.set(p.x, p.y, p.z, 0.32); } }
   setXray(v: boolean) { this.ghost.visible = v; }
   setCloak() { /* 不会隐身 */ }
   hand(out: THREE.Vector3) { return out.copy(this.root.position).setY(3); }

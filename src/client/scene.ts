@@ -18,10 +18,12 @@ export class Stage {
   private maxTex: number; readonly scene = new THREE.Scene();
   /** 半透明特效单独一层：在雾气合成之后绘制，不会被雾吞掉 */
   readonly glow = new THREE.Scene(); readonly dot = dotTexture(); readonly map: HTMLCanvasElement;
+  /** 固定数量的动态灯：灯的数量一变，所有材质都要重新编译，会卡顿 */
+  readonly torch = new THREE.PointLight(0xffb878, 0, 15, 1.5); private aux = [0, 1].map(() => new THREE.PointLight(0xffffff, 0, 12, 1.4)); private asks: { p: THREE.Vector3; c: number; i: number; d: number }[] = [];
   private t = 0; private wave = { value: 0 }; private near: { o: THREE.Object3D; x: number; z: number; from: number; to: number }[] = []; private cullT = 0; private vents: THREE.Mesh[] = []; private halo!: THREE.Points; private smoke!: THREE.Points; private giants: { t: Tentacles; at: number }[] = []; private beam!: THREE.Mesh;
 
   constructor(readonly world: World, renderer: THREE.WebGLRenderer, readonly assets: Assets) {
-    this.maxTex = renderer.capabilities.maxTextureSize; setupGI(assets.gi); this.sky(renderer); this.light(); this.ground(); this.statics(); this.props(); this.nature(); this.sea(); this.lights(); this.far(); this.map = this.minimap();
+    this.maxTex = renderer.capabilities.maxTextureSize; setupGI(assets.gi); this.sky(renderer); this.light(); this.ground(); this.statics(); this.props(); this.nature(); this.sea(); this.lights(); this.far(); this.scene.add(this.torch, ...this.aux); this.map = this.minimap();
   }
 
   // ---------- 夜空与月光 ----------
@@ -133,7 +135,10 @@ export class Stage {
     g.fillStyle = '#e0a84a55'; for (const l of this.world.lamps) if (l.street) { g.beginPath(); g.arc((l.x + HALF) * k, (l.z + HALF) * k, 2.2 * k, 0, 7); g.fill(); } return c;
   }
 
+  /** 申请一盏动态灯，每帧调用；离镜头最近的两处会真正点亮 */
+  lamp(p: THREE.Vector3, c: number, i: number, d: number) { this.asks.push({ p, c, i, d }); }
   update(dt: number, cam: THREE.Vector3) {
+    this.asks.sort((a, b) => a.p.distanceToSquared(cam) - b.p.distanceToSquared(cam)); this.aux.forEach((l, i) => { const q = this.asks[i]; if (!q) { l.intensity = 0; return; } l.position.copy(q.p); l.color.setHex(q.c); l.intensity = q.i; l.distance = q.d; }); this.asks = [];
     if ((this.cullT -= dt) <= 0) { this.cullT = 0.2; for (const n of this.near) { const d = Math.hypot(n.x - cam.x, n.z - cam.z); n.o.visible = d >= n.from && d < n.to; } for (const g of this.giants) g.t.mesh.visible = cam.z > 10; }
     this.t += dt; this.wave.value = this.t; tickTentacles(this.t); this.beam.rotation.y = this.t * 0.35; for (const p of [this.halo, this.smoke]) (p.material as THREE.ShaderMaterial).uniforms.h.value = innerHeight * 0.9; this.vents.forEach((p, i) => { p.scale.set(1, 0.85 + Math.sin(this.t * 7 + i) * 0.15, 1); });
   }

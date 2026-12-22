@@ -11,11 +11,12 @@
 
 <div id="hud" class="hidden">
   <div id="ultGlow"></div><div id="cloak"></div><div id="world"></div><div id="hurtdir"><i></i></div>
-  <div id="cross"><i></i><i></i><i></i><i></i><b></b></div><div id="hitmark"><i></i><i></i></div><div id="word"></div>
+  <div id="cross"><i></i><i></i><i></i><i></i><b></b></div><div id="hitmark"><i></i><i></i></div><div id="word"></div><div id="stance" class="hidden"></div>
+  <div id="gate" class="hidden"><span>门正在打开，别动</span><div class="track"><div id="gateBar"></div></div></div>
   <div id="chargeBox" class="hidden"><div class="track"><div id="chargeBar"></div></div></div>
   <div id="mapBox"><canvas id="minimap" width="220" height="220"></canvas></div>
   <div id="top"><div id="timer"></div><div id="threat" title="威胁等级"></div><div id="status"></div></div>
-  <div id="objective"></div><div id="tips" class="hidden"><b>初来乍到</b><span><kbd>WASD</kbd>移动 <kbd>空格</kbd>跳跃</span><span><kbd>左键</kbd>普攻 <kbd>右键</kbd>副技能</span><span><kbd>Shift</kbd>位移 <kbd>E</kbd>技能 <kbd>Q</kbd>大招</span><span><kbd>F</kbd>搜箱子 <kbd>Tab</kbd>背包 <kbd>M</kbd>地图</span><span><kbd>H</kbd>急救包 <kbd>G</kbd>镇定剂 <kbd>C</kbd>契约</span><span>站在灯光下可以恢复理智</span></div><div id="feed"></div><div id="notes"></div>
+  <div id="objective"></div><div id="jobs"></div><div id="tips" class="hidden"><b>初来乍到</b><span><kbd>WASD</kbd>移动 <kbd>空格</kbd>跳跃</span><span><kbd>左键</kbd>普攻 <kbd>右键</kbd>副技能</span><span><kbd>Shift</kbd>位移 <kbd>E</kbd>技能 <kbd>Q</kbd>大招</span><span><kbd>F</kbd>搜箱子 <kbd>Tab</kbd>背包 <kbd>M</kbd>地图</span><span><kbd>H</kbd>急救包 <kbd>G</kbd>镇定剂 <kbd>C</kbd>契约</span><span><kbd>X</kbd>潜行，背后出手可暗杀</span><span>站在灯光下可以恢复理智</span></div><div id="feed"></div><div id="notes"></div>
   <div id="banner"><h2 id="bannerT"></h2><p id="bannerS"></p></div>
   <div id="pending" class="hidden"></div><div id="prompt" class="hidden"></div>
   <div id="casting" class="hidden"><div class="track"><div id="castBar"></div></div></div>
@@ -26,7 +27,7 @@
   <div id="right">
     <div id="magBox"><span id="mag"></span><small id="magMax"></small></div>
     <div class="skills">
-      <div id="skMed" class="sk sm"><span>🩹</span><b id="skMedT"></b><small>H</small></div><div id="skTonic" class="sk sm"><span>🧪</span><b id="skTonicT"></b><small>G</small></div>
+      <div id="skMed" class="sk sm"><span>🩹</span><b id="skMedT"></b><small>H</small></div><div id="skRelic" class="sk sm"><span id="relicIco">◇</span><b id="skRelicT"></b><small>T</small></div><div id="skTonic" class="sk sm"><span>🧪</span><b id="skTonicT"></b><small>G</small></div>
       <div id="skAlt" class="sk"><span id="altIco"></span><b id="skAltT"></b><small>右键 <u id="altName"></u></small></div><div id="skShift" class="sk"><span id="shiftIco"></span><b id="skShiftT"></b><small>Shift <u id="shiftName"></u></small></div><div id="skSkill" class="sk"><span id="skillIco"></span><b id="skSkillT"></b><small>E <u id="skillName"></u></small></div>
     </div>
   </div>

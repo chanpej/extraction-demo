@@ -39,7 +39,7 @@ export const levelNeed = (level: number) => 250 + level * 120;
 
 // ---------- 汇总：所有加成最后都落到这一张表上 ----------
 export interface Mods { hp: number; shield: number; shieldDelay: number; speed: number; airJumps: number; dmg: number; atk: number; reach: number; shiftCd: number; shiftMax: number; skillCd: number; skillMax: number; ultRate: number; mag: number; ghost: boolean; twin: boolean; bag: number; medTime: number; medHeal: number; search: number; extract: number; calm: number }
-export interface Gear { c: [string | null, string | null]; armor: string | null; pack: string | null }
+export interface Gear { c: [string | null, string | null]; armor: string | null; pack: string | null; /** 执掌的禁忌遗物 */ r: string | null }
 export function buildMods(hero: HeroId, augs: ReadonlySet<AugId>, t: Talents, gear: Pick<Gear, 'pack' | 'c'>): Mods {
   const a = HEROES[hero], h = (id: AugId) => augs.has(id), r = (id: TalentId) => t[id] ?? 0, c = (id: CharmId) => gear.c.reduce((s, x) => s + (x && ITEMS[x].charm === id ? CHARMS[id].v[ITEMS[x].rarity] : 0), 0);
   return {

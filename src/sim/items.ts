@@ -1,9 +1,10 @@
 export type Rarity = 0 | 1 | 2 | 3;
 export const RARITY_NAME = ['寻常', '稀有', '诡秘', '禁忌'], RARITY_COLOR = ['#a9a392', '#5fa3c7', '#a874d8', '#e0912f'];
-export type Kind = 'loot' | 'med' | 'tonic' | 'charm' | 'armor' | 'pack';
+export type RelicId = 'bell' | 'eye' | 'mask' | 'glass' | 'tide' | 'ember' | 'key' | 'goat';
+export type Kind = 'relic' | 'loot' | 'med' | 'tonic' | 'charm' | 'armor' | 'pack';
 export type CharmId = 'edge' | 'cog' | 'heart' | 'mind' | 'wind';
 /** mad：携带时每分钟损失的理智 */
-export interface ItemDef { id: string; name: string; icon: string; size: number; value: number; rarity: Rarity; kind: Kind; weight: number; desc: string; mad: number; power?: number; charm?: CharmId }
+export interface ItemDef { id: string; name: string; icon: string; size: number; value: number; rarity: Rarity; kind: Kind; weight: number; desc: string; mad: number; power?: number; charm?: CharmId; relic?: RelicId; gain?: string; curse?: string }
 const L = (id: string, name: string, icon: string, size: number, value: number, rarity: Rarity, weight: number, desc: string, mad = 0): ItemDef => ({ id, name, icon, size, value, rarity, kind: 'loot', weight, desc, mad });
 const list: ItemDef[] = [
   L('gear', '黄铜齿轮', '⚙️', 1, 45, 0, 24, '还带着机油的余温'), L('candle', '鲸油蜡烛', '🕯️', 1, 70, 0, 20, '烧起来有海的味道'), L('goblet', '银高脚杯', '🏆', 2, 170, 0, 12, '杯底刻着没人认识的字'),
@@ -18,6 +19,20 @@ export const CHARMS: Record<CharmId, { name: string; icon: string; v: [number, n
   heart: { name: '铁心护符', icon: '❤️', v: [15, 26, 40, 60], text: v => `最大生命 +${v}` }, mind: { name: '银铃护符', icon: '🔔', v: [0.12, 0.2, 0.3, 0.45], text: v => `理智流失 -${Math.round(v * 100)}%` }, wind: { name: '鸦羽护符', icon: '🪶', v: [0.03, 0.045, 0.06, 0.08], text: v => `移速 +${(v * 100).toFixed(1).replace('.0', '')}%` },
 };
 export const CHARM_IDS = Object.keys(CHARMS) as CharmId[];
+/** 禁忌遗物：同时只能执掌一件。cd 大于 0 的按 T 主动使用 */
+export const RELICS: Record<RelicId, { name: string; icon: string; gain: string; curse: string; cd: number; value: number; mad: number }> = {
+  bell: { name: '溺亡者之钟', icon: '🔔', gain: '在脚下敲响幻钟，8 秒内把 35 米内的怪物引过去', curse: '每隔 45 秒左右会自己响一次', cd: 28, value: 1500, mad: 5 },
+  eye: { name: '无瞳之眼', icon: '👁️', gain: '看穿墙壁，看见 24 米内的一切活物', curse: '理智上限降为 60', cd: 0, value: 1900, mad: 4 },
+  mask: { name: '苍白面具', icon: '🎭', gain: '怪物把你当成同类，4 米外不会攻击你', curse: '出手会暴露 8 秒；无法使用急救包', cd: 0, value: 2100, mad: 6 },
+  glass: { name: '逆流沙漏', icon: '⏳', gain: '回到 4 秒前的位置与生命', curse: '每次使用失去 15 点理智', cd: 40, value: 2200, mad: 4 },
+  tide: { name: '潮汐之心', icon: '🌊', gain: '在黑暗中伤害 +40%', curse: '在灯光下伤害 -25%，且灯光不再安抚你', cd: 0, value: 1700, mad: 5 },
+  ember: { name: '不熄的火种', icon: '🔥', gain: '黑暗不再侵蚀你，理智缓慢恢复', curse: '一切都能从更远处看见你', cd: 0, value: 1600, mad: 0 },
+  key: { name: '银钥匙', icon: '🗝️', gain: '站定 5 秒打开一道门，立刻带着东西离开', curse: '只能用一次；门会吞掉背包里一半的东西', cd: 1, value: 2600, mad: 6 },
+  goat: { name: '黑山羊之种', icon: '🐐', gain: '每次击杀恢复 35 生命与 6 理智', curse: '护盾不再自动恢复', cd: 0, value: 1800, mad: 5 },
+};
+export const RELIC_IDS = Object.keys(RELICS) as RelicId[];
+for (const id of RELIC_IDS) { const d = RELICS[id]; list.push({ id: `r_${id}`, name: d.name, icon: d.icon, size: 2, value: d.value, rarity: 3, kind: 'relic', weight: 0, relic: id, desc: `得：${d.gain}\n失：${d.curse}`, gain: d.gain, curse: d.curse, mad: d.mad }); }
+export const relicOf = (id: string | null | undefined): RelicId | null => (id ? (ITEMS[id].relic ?? null) : null);
 const DROP = [3.2, 2.2, 1.1, 0.35], COST = [230, 520, 1080, 2200];
 for (const c of CHARM_IDS) for (const r of [0, 1, 2, 3] as Rarity[]) list.push({ id: c + r, name: CHARMS[c].name, icon: CHARMS[c].icon, size: 1, value: COST[r], rarity: r, kind: 'charm', weight: DROP[r], charm: c, desc: CHARMS[c].text(CHARMS[c].v[r]), mad: r === 3 ? 3 : 0 });
 export const ITEMS: Record<string, ItemDef> = Object.fromEntries(list.map(i => [i.id, i]));

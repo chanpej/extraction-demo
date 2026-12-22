@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { TIER_NAME, augment, type AugId, type Gear } from '../sim/build';
-import { HEROES, HERO_IDS, MATCH, SPELL, type HeroId } from '../sim/config';
+import { HEROES, HERO_IDS, JOBS, MATCH, SPELL, type HeroId } from '../sim/config';
 import type { Fighter } from '../sim/fighter';
-import { ITEMS, RARITY_COLOR, valueOf } from '../sim/items';
-import type { Item, S2C, SelfState } from '../sim/protocol';
+import { ITEMS, RARITY_COLOR, RELICS, relicOf, valueOf } from '../sim/items';
+import type { Item, JobState, S2C, SelfState } from '../sim/protocol';
 import { HALF } from '../sim/world';
 import { settings } from './settings';
 
@@ -16,7 +16,7 @@ export const icon = (id: string) => `<span class="emo">${ITEMS[id].icon}</span>`
 /** 统一的物品格子 */
 export const cell = (id: string, attr = '', extra = '') => { const d = ITEMS[id]; return `<button class="cell k-${d.kind}" style="--c:${RARITY_COLOR[d.rarity]}" ${attr} title="${esc(`${d.name}\n${d.desc}\n占 ${d.size} 格 · 价值 £${d.value}${d.mad ? ` · 每分钟流失 ${d.mad} 理智` : ''}`)}">${icon(id)}<b>${d.name}</b><small>${extra || `£${d.value}`}${d.mad ? `<u>◉${d.mad}</u>` : ''}</small></button>`; };
 
-export interface HudState { me: SelfState | null; f: Fighter; hero: HeroId; left: number; threat: number; ping: number; prompt: string; pending: number; bag: Item[]; cap: number; objective: string; open: boolean; lit: boolean; curse: number }
+export interface HudState { me: SelfState | null; f: Fighter; hero: HeroId; left: number; threat: number; ping: number; prompt: string; pending: number; bag: Item[]; cap: number; objective: string; open: boolean; lit: boolean; curse: number; sneak: boolean; watched: boolean; relic: string | null }
 interface Num { el: HTMLElement; p: THREE.Vector3; t: number; dx: number }
 export interface Blip { x: number; z: number; c: string; s?: number; edge?: boolean; label?: string }
 
@@ -28,9 +28,10 @@ export class Hud {
   toggleMap(v = !this.bigMap) { this.bigMap = v; $('mapBox').classList.toggle('big', v); const c = $<HTMLCanvasElement>('minimap'); c.width = c.height = v ? 900 : 220; }
   note(m: string, c = '#fff') { if (($('notes').firstChild as HTMLElement | null)?.textContent === m) return; const d = document.createElement('div'); d.textContent = m; d.style.color = c; $('notes').prepend(d); setTimeout(() => d.remove(), 3600); while ($('notes').children.length > 5) $('notes').lastChild!.remove(); }
   loot(id: string) { const d = ITEMS[id]; this.note(`+ ${d.name}`, RARITY_COLOR[d.rarity]); }
-  banner(m: string, sub = '', c = '#fff') { text('bannerT', m); text('bannerS', sub); $('bannerT').style.color = c; $('banner').classList.add('on'); this.bannerT = 2.4; }
+  banner(m: string, sub = '', c = '#fff', hold = 2.4) { text('bannerT', m); text('bannerS', sub); $('bannerT').style.color = c; $('banner').classList.add('on'); this.bannerT = hold; }
   kill(a: string, b: string, g: string, mine: boolean) { const d = document.createElement('div'); if (mine) d.className = 'mine'; const s = (t: string) => { const e = document.createElement('span'); e.textContent = t; return e; }; if (a) { d.append(s(a)); const w = document.createElement('i'); w.textContent = HERO_IDS.includes(g as HeroId) ? HEROES[g as HeroId].prim.icon : '⚔️'; d.append(w); } d.append(s(b)); $('feed').prepend(d); setTimeout(() => d.remove(), 6000); while ($('feed').children.length > 5) $('feed').lastChild!.remove(); }
   hit(k: number) { this.hitT = 0.18; $('hitmark').className = ['', 'head', 'kill', 'block'][k] ?? ''; }
+  jobs(j: JobState[]) { $('jobs').innerHTML = j.map(x => { const d = JOBS[x.id]; return `<div class="${x.done ? 'done' : ''}"><b>${x.done ? '✓ ' : ''}${d.name}</b>${d.desc}${d.need > 1 && d.need < 100 && !x.done ? `（${x.n}/${d.need}）` : ''}</div>`; }).join(''); }
   /** 屏幕中央弹出的短词 */
   word(m: string, c: string) { const el = $('word'); el.textContent = m; el.style.color = c; el.classList.remove('on'); void el.offsetWidth; el.classList.add('on'); }
   hurt(angle: number) { this.hurtT = 1; $('hurtdir').style.transform = `rotate(${angle}rad)`; }
@@ -40,7 +41,7 @@ export class Hud {
   /** 世界坐标上的标签；clampEdge 时贴在屏幕边缘 */
   tag(key: string, p: THREE.Vector3, cam: THREE.PerspectiveCamera, cls: string, html: string, clampEdge = false) {
     let { x, y, behind } = this.project(p, cam); this.used.add(key); let el = this.tags.get(key); if (!el) { el = document.createElement('div'); $('world').append(el); this.tags.set(key, el); }
-    if (clampEdge) { if (behind) { x = -x; y = -0.5; if (Math.abs(x) < 0.86) x = Math.sign(x || 1) * 0.86; } x = Math.max(-0.88, Math.min(0.88, x)); y = Math.max(-0.5, Math.min(0.74, y)); } else if (behind || Math.abs(x) > 1.1 || Math.abs(y) > 1.1) { el.style.display = 'none'; return; }
+    if (clampEdge) { if (behind) { x = -x; y = -0.5; if (Math.abs(x) < 0.86) x = Math.sign(x || 1) * 0.86; } x = Math.max(-0.88, Math.min(0.88, x)); y = Math.max(-0.5, Math.min(0.74, y)); if (key === 'rumor' && (behind || Math.abs(x) > 0.87)) y += 0.17; } else if (behind || Math.abs(x) > 1.1 || Math.abs(y) > 1.1) { el.style.display = 'none'; return; }
     el.style.display = ''; if (el.className !== `tag ${cls}`) el.className = `tag ${cls}`; if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; } el.style.transform = `translate(-50%,-50%) translate(${((x * 0.5 + 0.5) * innerWidth).toFixed(1)}px,${((0.5 - y * 0.5) * innerHeight).toFixed(1)}px)`;
   }
   augments(own: AugId[]) { $('augRow').innerHTML = own.map(i => { const a = augment(i); return `<i class="${a.tier}">${a.icon}</i>`; }).join(''); }
@@ -50,7 +51,7 @@ export class Hud {
   bag(s: { gear: Gear; bag: Item[]; cap: number; armor: number; box: { name: string; items: Item[]; hidden: number } | null; open: boolean }) {
     show('panel', s.open); if (!s.open) return; const b = s.box; show('boxCol', !!b);
     if (b) { text('boxName', b.name); $('boxItems').innerHTML = b.items.map(i => cell(i[1], `data-act="take" data-u="${i[0]}"`)).join('') + Array(b.hidden).fill('<div class="cell unk"><span class="emo">❔</span><b>搜索中…</b><small></small></div>').join('') || '<p class="dim">已经搜空了</p>'; }
-    const slot = (id: string | null, name: string) => `<div class="slot"><label>${name}</label>${id ? cell(id, 'disabled') : '<div class="cell none"><small>空</small></div>'}</div>`; $('gearRow').innerHTML = slot(s.gear.c[0], '护符') + slot(s.gear.c[1], '护符') + slot(s.gear.armor, '护甲') + slot(s.gear.pack, '背包');
+    const slot = (id: string | null, name: string) => `<div class="slot"><label>${name}</label>${id ? cell(id, 'disabled') : '<div class="cell none"><small>空</small></div>'}</div>`; $('gearRow').innerHTML = slot(s.gear.c[0], '护符') + slot(s.gear.c[1], '护符') + slot(s.gear.r, '遗物 [T]') + slot(s.gear.armor, '护甲') + slot(s.gear.pack, '背包');
     text('bagName', `背包 ${s.bag.reduce((a, i) => a + ITEMS[i[1]].size, 0)} / ${s.cap} 格 · £${valueOf(s.bag.map(i => i[1]))}`); $('bagItems').innerHTML = s.bag.map(i => cell(i[1], `data-act="bagItem" data-u="${i[0]}"`, i[2] === undefined ? '' : `耐久 ${i[2]}`)).join('') || '<p class="dim">背包是空的</p>';
   }
 
@@ -71,6 +72,7 @@ export class Hud {
       if (hp + sh + ar < this.lastHp - 1) { $('bar').classList.remove('shake'); void $('bar').offsetWidth; $('bar').classList.add('shake'); } this.lastHp = hp + sh + ar; this.hurtK = Math.max(this.hurtT * 0.6, low ? 0.45 + Math.sin(performance.now() / 180) * 0.12 : 0); if (low && (this.beatT -= dt) <= 0) { this.beatT = 0.95; this.heartbeat(); }
       text('lvl', `Lv ${me.lv}`); style('xpBar', 'width', `${me.xp * 100}%`); show('casting', me.med[0] > 0); if (me.med[0] > 0) style('castBar', 'width', `${(1 - me.med[0] / me.med[1]) * 100}%`); show('extract', me.ex[0] > 0.05); if (me.ex[0] > 0.05) { style('extractBar', 'width', `${(me.ex[0] / me.ex[1]) * 100}%`); text('extractT', `正在撤离  ${Math.max(0, me.ex[1] - me.ex[0]).toFixed(1)}`); }
       text('status', `击杀 ${me.k} · ${Math.round(s.ping)} ms`);
+      const rid = relicOf(s.relic), rs = $('skRelic'); rs.classList.toggle('has', !!rid); rs.classList.toggle('passive', !!rid && !RELICS[rid].cd); text('relicIco', rid ? RELICS[rid].icon : '◇'); rs.style.setProperty('--cd', String(rid && me.rl[1] > 1 ? Math.min(1, me.rl[0] / me.rl[1]) : 0)); text('skRelicT', rid && me.rl[0] > 0.1 && me.rl[1] ? me.rl[0].toFixed(0) : ''); show('gate', me.rl[2] > 0); if (me.rl[2] > 0) style('gateBar', 'width', `${me.rl[2] * 100}%`);
       const san = me.san, e = $('sanity'); style('barSan', 'width', `${san}%`); text('sanText', String(Math.ceil(san))); e.classList.toggle('low', san < 35); e.classList.toggle('gain', s.lit && san < 100 && me.dread < 0.3); style('sanEye', '--o', String(0.25 + (san / 100) * 0.75)); text('sanWhy', me.dread > 0.4 ? '恐惧侵蚀' : s.lit ? '灯光庇护' : s.curse ? `遗物低语 -${s.curse}/分` : '黑暗之中');
     }
     const h = HEROES[s.hero], mag = f.mods.mag; show('magBox', mag > 0); if (mag) { text('mag', f.reloadT > 0 ? '…' : String(f.mag)); text('magMax', f.reloadT > 0 ? '重新凝聚' : `/ ${mag}`); $('mag').classList.toggle('low', f.mag <= mag * 0.25); }
@@ -78,6 +80,7 @@ export class Hud {
     const count = (k: string) => s.bag.filter(i => ITEMS[i[1]].kind === k).length, meds = count('med'), cells = count('tonic'); $('skMed').classList.toggle('ready', meds > 0); text('skMedT', `×${meds}`); $('skTonic').classList.toggle('ready', cells > 0); text('skTonicT', `×${cells}`);
     const ut = h.ult.time, uk = f.ultT > 0 ? f.ultT / ut : f.ult; style('ult', '--k', String(uk)); $('ult').classList.toggle('ready', f.ult >= 1); $('ult').classList.toggle('active', f.ultT > 0); text('ultT', f.ultT > 0 ? f.ultT.toFixed(1) : f.ult >= 1 ? 'Q' : `${Math.floor(f.ult * 100)}%`);
     text('timer', clock(s.left)); $('timer').classList.toggle('low', s.left < 90); $('threat').innerHTML === '' && ($('threat').innerHTML = '<i></i>'.repeat(MATCH.threatMax)); [...$('threat').children].forEach((e, i) => e.classList.toggle('on', i < s.threat)); show('prompt', !!s.prompt && !s.open); text('prompt', s.prompt); show('pending', s.pending > 0); text('pending', `按 C 缔结契约 ×${s.pending}`); text('objective', s.objective); text('bagInfo', `背包 ${s.bag.reduce((x, i) => x + ITEMS[i[1]].size, 0)}/${s.cap} · £${valueOf(s.bag.map(i => i[1]))}`);
+    show('stance', s.sneak || s.watched); text('stance', s.watched ? '◉ 有东西在盯着你' : '潜行中'); $('stance').classList.toggle('hot', s.watched);
     show('cross', !s.open && !!me); $('hud').classList.toggle('dead', !me); $('cloak').style.opacity = f.cloakT > 0 ? '1' : '0'; $('ultGlow').style.opacity = f.ultT > 0.6 || f.rageT > 0 ? '1' : '0';
   }
 }

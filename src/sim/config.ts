@@ -32,18 +32,34 @@ export const SWINGS: Record<'warden' | 'rivet', Swing[]> = {
 export const SPELL = { binder: { dmg: 24, gap: 0.32, speed: 38, turn: 1.5, life: 1.6 }, whisper: { dmg: 24, charge: 0.45, cd: 1.6, san: 4 }, lantern: { dmg: 26, gap: 0.36, speed: 38, turn: 0.7, life: 1.5 }, beam: { heal: 42, dmg: 42, range: 20 }, punch: { dmg: 45, bonus: 60, wall: 55, time: 0.42 }, hook: { range: 30, speed: 27, time: 1.1 } };
 
 // ---------- 怪物 ----------
-export interface MonsterDef { name: string; hp: number; speed: number; damage: number; xp: number; melee: number; windup: number; cooldown: number; range: number; bolt: number; burst: number; scale: number; tier: number; fear: number }
+export interface MonsterDef { name: string; hp: number; speed: number; damage: number; xp: number; melee: number; windup: number; cooldown: number; range: number; bolt: number; burst: number; scale: number; tier: number; fear: number; /** 平时的察觉距离 */ sense: number; /** 先跟踪再动手 */ stalk: boolean; /** 扑击伤害，0 表示不会扑击 */ pounce: number }
 export const MONSTERS = {
-  deep: { name: '深潜者', hp: 130, speed: 5.3, damage: 22, xp: 40, melee: 2.5, windup: 0.42, cooldown: 1.1, range: 2.1, bolt: 0, burst: 0, scale: 1, tier: 0, fear: 1 },
-  cult: { name: '邪教徒', hp: 105, speed: 3.6, damage: 15, xp: 45, melee: 0, windup: 0.55, cooldown: 2, range: 24, bolt: 26, burst: 3, scale: 1, tier: 0, fear: 0.6 },
-  brute: { name: '深潜者祭司', hp: 400, speed: 4, damage: 42, xp: 100, melee: 3.3, windup: 0.65, cooldown: 1.6, range: 2.8, bolt: 0, burst: 0, scale: 1.42, tier: 1, fear: 1.6 },
-  shog: { name: '修格斯', hp: 3200, speed: 3, damage: 48, xp: 420, melee: 6, windup: 0.8, cooldown: 1.7, range: 5, bolt: 20, burst: 5, scale: 2.1, tier: 3, fear: 3.5 },
+  deep: { name: '深潜者', hp: 150, speed: 5.6, damage: 24, xp: 45, melee: 2.5, windup: 0.46, cooldown: 1.3, range: 2.1, bolt: 0, burst: 0, scale: 1, tier: 0, fear: 1, sense: 19, stalk: true, pounce: 36 },
+  cult: { name: '邪教徒', hp: 110, speed: 3.6, damage: 15, xp: 50, melee: 0, windup: 0.6, cooldown: 2.3, range: 24, bolt: 25, burst: 3, scale: 1, tier: 0, fear: 0.6, sense: 21, stalk: false, pounce: 0 },
+  brute: { name: '深潜者祭司', hp: 460, speed: 4, damage: 46, xp: 120, melee: 3.3, windup: 0.7, cooldown: 1.7, range: 2.8, bolt: 0, burst: 0, scale: 1.42, tier: 1, fear: 1.6, sense: 17, stalk: false, pounce: 0 },
+  shog: { name: '修格斯', hp: 3200, speed: 3, damage: 48, xp: 420, melee: 6, windup: 0.8, cooldown: 1.7, range: 5, bolt: 20, burst: 5, scale: 2.1, tier: 3, fear: 3.5, sense: 19, stalk: false, pounce: 0 },
+  lure: { name: '诱灯者', hp: 280, speed: 5.4, damage: 34, xp: 110, melee: 2.8, windup: 0.42, cooldown: 1.2, range: 2.4, bolt: 0, burst: 0, scale: 1.16, tier: 1, fear: 1.8, sense: 6.5, stalk: false, pounce: 52 },
 } satisfies Record<string, MonsterDef>;
 export type MonsterId = keyof typeof MONSTERS;
 export const MONSTER_IDS = Object.keys(MONSTERS) as MonsterId[];
 export const THREAT = { hp: 0.14, damage: 0.1 };
+/** 怪物强度随难度变化 */
+export const TIER_HP = [0.8, 1, 1.2], TIER_DMG = [0.62, 0.85, 1.1];
+/** 潜行：走得慢，但怪物更难察觉；从背后或趁其不备出手算暗杀 */
+export const STEALTH = { speed: 0.5, detect: 0.42, run: 1.35, melee: 2.6, spell: 1.7 };
 
 export type Mode = 'ffa' | 'duo' | 'coop';
 export const MODE_NAME: Record<Mode, string> = { ffa: '各自为战', duo: '双人小队', coop: '全员合作' };
 export const DIFF_NAME = ['初访者', '老练者', '无可救药'];
 export const BOT_NAMES = ['渡鸦', '奥古斯特', '夜莺', '莫里亚蒂', '黑荆棘', '伊莎贝尔', '钟表匠', '掘墓人', '灰鸽', '维克托', '药剂师', '哑先知', '海因里希', '白蜡', '蜡像师', '洛伦佐'];
+
+// ---------- 委托：每局随机两条，活着带回来才结算 ----------
+export type JobId = 'deep' | 'cult' | 'lure' | 'relic' | 'brink' | 'rich' | 'sneak' | 'brute' | 'boss' | 'quiet';
+export const JOBS: Record<JobId, { name: string; desc: string; need: number; money: number; xp: number }> = {
+  deep: { name: '清理码头', desc: '放逐 4 只深潜者', need: 4, money: 600, xp: 120 }, cult: { name: '打断仪式', desc: '放逐 3 名邪教徒', need: 3, money: 600, xp: 120 }, lure: { name: '熄灭假灯', desc: '找出并放逐 1 只诱灯者', need: 1, money: 700, xp: 150 },
+  relic: { name: '禁忌藏品', desc: '带着至少一件禁忌遗物撤离', need: 1, money: 900, xp: 150 }, brink: { name: '疯狂边缘', desc: '撤离时理智低于 40', need: 1, money: 650, xp: 140 }, rich: { name: '满载而归', desc: '带出价值 £3500 的东西', need: 3500, money: 700, xp: 140 },
+  sneak: { name: '无声之刃', desc: '暗杀 2 只怪物', need: 2, money: 650, xp: 140 }, brute: { name: '拔除祭司', desc: '放逐 1 名深潜者祭司', need: 1, money: 700, xp: 150 }, boss: { name: '弑神者', desc: '放逐教堂里的修格斯', need: 1, money: 2600, xp: 500 }, quiet: { name: '过客', desc: '撤离时没有击倒任何调查员', need: 1, money: 450, xp: 90 },
+};
+export const JOB_IDS = Object.keys(JOBS) as JobId[];
+/** 紧张感调度：平静超过 gap 秒就派出跟踪者；每过一分钟间隔缩短 step 秒，不低于 min */
+export const PACE = { clear: 54, gap: 62, step: 7, min: 26, diff: [1.2, 1, 0.8], relief: 30 };

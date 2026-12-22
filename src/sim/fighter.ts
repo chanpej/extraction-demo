@@ -1,11 +1,11 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
-import { HEROES, PLAYER, SPELL, SWINGS, type HeroId } from './config';
+import { HEROES, PLAYER, SPELL, STEALTH, SWINGS, type HeroId } from './config';
 import { buildMods, type Mods } from './build';
 import type { World } from './world';
 
 export const STEP = 1 / 60, EYE = 1.62;
-export const BTN = { fire: 1, alt: 4, jump: 8, shift: 16, reload: 32, skill: 64, ult: 128, med: 256, tonic: 512 };
+export const BTN = { fire: 1, alt: 4, jump: 8, shift: 16, reload: 32, skill: 64, ult: 128, med: 256, tonic: 512, sneak: 1024, relic: 2048 };
 const HALF_H = 0.5, RADIUS = 0.4, CENTER = HALF_H + RADIUS, clamp = THREE.MathUtils.clamp;
 /** 一个固定步长的输入。q 序号，x/z 移动，a/p 视角，b 按键位，r 出手时画面对应的服务器时间 */
 export interface Cmd { q: number; x: number; z: number; a: number; p: number; b: number; r: number }
@@ -75,8 +75,8 @@ export class Fighter implements Nums {
     if (this.moveK === MOVE.slide) this.vel.set(this.mx * 21, -2, this.mz * 21); else if (this.moveK === MOVE.punch) this.vel.set(this.mx * 27, -1, this.mz * 27);
     else if (this.moveK === MOVE.hook) { const d = new THREE.Vector3(this.mx, this.my, this.mz).sub(this.pos), l = d.length(); if (l < 1.6 || on(BTN.jump)) { this.moveK = 0; this.vel.multiplyScalar(0.45); this.vel.y = Math.max(this.vel.y, 6); } else this.vel.copy(d.divideScalar(l)).multiplyScalar(SPELL.hook.speed); }
     else {
-      this.runT = c.z > 0.5 && !busy && this.swingT <= 0 && this.atkCd <= 0 && this.reloadT <= 0 ? Math.min(PLAYER.runDelay, this.runT + STEP) : 0;
-      const sp = !mobile ? 0 : m.speed * (this.running ? PLAYER.runMul : 1) * (this.slowT > 0 ? 0.65 : 1) * (busy ? (this.hero === 'warden' ? 0.55 : 0.75) : 1) * (this.hunting ? 1.25 : 1) * (this.cloakT > 0 ? 1.12 : 1), moving = c.x !== 0 || c.z !== 0, w = this.wish(c.x, c.z).multiplyScalar(sp), k = 1 - Math.exp(-(this.grounded ? 14 : this.jetT > 0 ? 1.4 : moving ? 3.5 : 0.15) * STEP);
+      this.runT = c.z > 0.5 && !on(BTN.sneak) && !busy && this.swingT <= 0 && this.atkCd <= 0 && this.reloadT <= 0 ? Math.min(PLAYER.runDelay, this.runT + STEP) : 0;
+      const sp = !mobile ? 0 : m.speed * (on(BTN.sneak) ? STEALTH.speed : 1) * (this.running ? PLAYER.runMul : 1) * (this.slowT > 0 ? 0.65 : 1) * (busy ? (this.hero === 'warden' ? 0.55 : 0.75) : 1) * (this.hunting ? 1.25 : 1) * (this.cloakT > 0 ? 1.12 : 1), moving = c.x !== 0 || c.z !== 0, w = this.wish(c.x, c.z).multiplyScalar(sp), k = 1 - Math.exp(-(this.grounded ? 14 : this.jetT > 0 ? 1.4 : moving ? 3.5 : 0.15) * STEP);
       this.vel.x += (w.x - this.vel.x) * k; this.vel.z += (w.z - this.vel.z) * k; this.vel.y -= PLAYER.gravity * STEP; if (this.swingT > 0 && h.melee && this.grounded && moving) { const f = this.forward().setY(0).normalize(); this.vel.x += f.x * 9 * STEP * 3; this.vel.z += f.z * 9 * STEP * 3; } // 挥砍时略微前探
     }
     const want = this.vel.y * STEP, mv = this.slide(this.vel.x * STEP, want, this.vel.z * STEP); this.grounded = this.kcc.computedGrounded() && this.vel.y <= 0.01;

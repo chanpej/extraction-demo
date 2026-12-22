@@ -1,6 +1,6 @@
 import { AUGMENTS, TALENTS, TIER_NAME, augment, levelNeed } from '../sim/build';
-import { DIFF_NAME, HEROES, HERO_IDS, MODE_NAME, MONSTERS, type Ability, type Mode } from '../sim/config';
-import { ITEMS, SHOP_ITEMS, buyPrice, valueOf } from '../sim/items';
+import { DIFF_NAME, HEROES, HERO_IDS, JOBS, MODE_NAME, MONSTERS, type Ability, type Mode } from '../sim/config';
+import { ITEMS, RELICS, SHOP_ITEMS, buyPrice, valueOf } from '../sim/items';
 import { BRING_MAX, STASH_MAX, pointsLeft, type Profile } from '../sim/profile';
 import type { S2C } from '../sim/protocol';
 import { $, cell, clock, esc } from './hud';
@@ -28,17 +28,17 @@ export class Menu {
   }
   private loadout(p: Profile) {
     const l = p.load, s = (id: string | null, slot: string, name: string, i = 0) => `<div class="slot"><label>${name}</label>${id ? cell(id, `data-act="unequip" data-slot="${slot}" data-i="${i}"`) : `<div class="cell none"><small>空</small></div>`}</div>`;
-    return `<div class="load">${s(l.c[0], 'c0', '护符')}${s(l.c[1], 'c1', '护符')}${s(l.armor, 'armor', '护甲')}${s(l.pack, 'pack', '背包')}${Array.from({ length: BRING_MAX }, (_, i) => s(l.bag[i] ?? null, 'bag', `补给 ${i + 1}`, i)).join('')}</div>`;
+    return `<div class="load">${s(l.c[0], 'c0', '护符')}${s(l.c[1], 'c1', '护符')}${s(l.r, 'r', '禁忌遗物')}${s(l.armor, 'armor', '护甲')}${s(l.pack, 'pack', '背包')}${Array.from({ length: BRING_MAX }, (_, i) => s(l.bag[i] ?? null, 'bag', `补给 ${i + 1}`, i)).join('')}</div>`;
   }
   private agents(p: Profile) { return `<section><h3>选择调查员</h3><div class="agents">${HERO_IDS.map(id => { const a = HEROES[id]; return `<button class="agent ${p.hero === id ? 'on' : ''}" style="--c:${css(a.color)}" data-act="hero" data-i="${id}"><span>${a.prim.icon}</span><b>${a.name}</b><small>${a.role}</small></button>`; }).join('')}</div></section>`; }
   private play(p: Profile) {
-    const v = valueOf([...p.load.c.filter(x => x !== null), ...(p.load.armor ? [p.load.armor] : []), ...(p.load.pack ? [p.load.pack] : []), ...p.load.bag]);
+    const v = valueOf([...p.load.c.filter(x => x !== null), ...(p.load.armor ? [p.load.armor] : []), ...(p.load.pack ? [p.load.pack] : []), ...(p.load.r ? [p.load.r] : []), ...p.load.bag]);
     return `${this.agents(p)}
       <section><h3>本次携带 <small>${v ? `价值 £${v}，死亡会全部丢失` : '空手也能启程，没什么可失去的'}</small></h3>${this.loadout(p)}<div class="row">${btn('tab', '整理行装', '', 'data-i="stash"')}${btn('tab', '去黑市', '', 'data-i="shop"')}</div></section>
       <section class="rec"><div><b>${p.raids}</b>启程</div><div><b>${p.raids ? Math.round((p.wins / p.raids) * 100) : 0}%</b>撤离率</div><div><b>${p.kills}</b>击倒对手</div><div><b>£${p.best.toLocaleString()}</b>单局最高</div></section>`;
   }
   private stash(p: Profile) {
-    const loot = p.stash.filter(i => ITEMS[i].kind === 'loot'), order = { charm: 0, armor: 1, pack: 2, med: 3, tonic: 4, loot: 5 }, list = p.stash.map((id, i) => ({ id, i })).sort((a, b) => order[ITEMS[a.id].kind] - order[ITEMS[b.id].kind] || ITEMS[b.id].value - ITEMS[a.id].value);
+    const loot = p.stash.filter(i => ITEMS[i].kind === 'loot'), order = { relic: 0, charm: 1, armor: 2, pack: 3, med: 4, tonic: 5, loot: 6 }, list = p.stash.map((id, i) => ({ id, i })).sort((a, b) => order[ITEMS[a.id].kind] - order[ITEMS[b.id].kind] || ITEMS[b.id].value - ITEMS[a.id].value);
     return `<section><h3>本次携带 <small>点击卸下</small></h3>${this.loadout(p)}</section><section class="fill"><h3>储藏室 ${p.stash.length} / ${STASH_MAX} <small>左键装备，右键出售</small>${btn('sellLoot', `变卖全部遗物 £${valueOf(loot).toLocaleString()}`, 'gold', loot.length ? '' : 'disabled')}</h3><div class="grid" data-keep>${list.map(x => cell(x.id, `data-act="stash" data-i="${x.i}"`)).join('') || '<p class="dim">空荡荡的架子。活着回来，把它填满。</p>'}</div></section>`;
   }
   private shop(p: Profile) { return `<section class="fill"><h3>黑市 <small>不问来路，概不退换</small></h3><div class="grid" data-keep>${SHOP_ITEMS.map(id => cell(id, `data-act="buy" data-i="${id}" ${p.money < buyPrice(id) ? 'disabled' : ''}`, `<em>£${buyPrice(id).toLocaleString()}</em>`)).join('')}</div></section>`; }
@@ -49,8 +49,11 @@ export class Menu {
     return `<section class="fill"><div class="scroll" data-keep><h3>雾港生存手记</h3><p>潜入被雾吞没的港城，搜刮禁忌遗物，与其他调查员和海里来的东西周旋。<b>4 分钟后三个撤离点开放</b>，站进绿色光圈读完条，就能带走一切。死亡则失去全部携带物；击倒对手可以取走对方的遗物。</p>
       <h3>理智 ◉</h3><p>黑暗、怪物和禁忌遗物都会消耗理智；<b>站在灯光下</b>、镇定剂、提灯人的圣光区可以恢复。理智越低，<b>你的伤害越高</b>（最多 +40%），但你会开始听见不存在的脚步、看见不存在的敌人。归零后会持续失血。</p>
       <h3>近战与法术</h3><p>近战威力大、能打断怪物抬手，但要靠近；法术安全，却会被齿轮力场挡下，或被守夜人在最后一刻<b>弹反</b>回去。怪物出手前会抬手并发出低吼——那是格挡和闪避的时机。墙是武器：铆钉的冲拳把敌人撞上墙会造成重创。</p>
-      <h3>操作</h3><dl><dt>WASD / 空格</dt><dd>移动 / 跳跃（一直向前会加速奔跑）</dd><dt>左键 / 右键</dt><dd>普攻 / 副技能</dd><dt>Shift / E / Q</dt><dd>位移 / 技能 / 大招</dd><dt>R</dt><dd>重新凝聚法力（远程角色）</dd><dt>F / Tab / M</dt><dd>搜索 / 背包 / 地图</dd><dt>H / G / C</dt><dd>急救包 / 镇定剂 / 缔结契约</dd></dl>
-      <h3>海里来的东西</h3><table><tr><th>名称</th><th>生命</th><th>伤害</th><th>习性</th></tr>${[['deep', '成群追击，扑抓前会抬起双爪'], ['cult', '远处吟唱，连发三枚咒火'], ['brute', '沉重的砸击会击飞你'], ['shog', '盘踞教堂。尖啸会把人拖向它，并重创理智']].map(([k, t]) => { const m = MONSTERS[k as 'deep']; return `<tr><td>${m.name}</td><td>${m.hp}</td><td>${m.damage}</td><td>${t}</td></tr>`; }).join('')}</table>
+      <h3>潜行与暗杀</h3><p>按 X 潜行，怪物的察觉距离减半，脚步也不再惊动它们。对没发现你的怪物出手算<b>暗杀</b>，近战 2.6 倍伤害。奔跑会引来附近的东西。</p>
+      <h3>操作</h3><dl><dt>WASD / 空格</dt><dd>移动 / 跳跃（一直向前会加速奔跑）</dd><dt>左键 / 右键</dt><dd>普攻 / 副技能</dd><dt>Shift / E / Q</dt><dd>位移 / 技能 / 大招</dd><dt>X / R</dt><dd>潜行 / 重新凝聚法力（远程角色）</dd><dt>T</dt><dd>使用禁忌遗物</dd><dt>F / Tab / M</dt><dd>搜索 / 背包 / 地图</dd><dt>H / G / C</dt><dd>急救包 / 镇定剂 / 缔结契约</dd></dl>
+      <h3>禁忌遗物 <small>同时只能执掌一件；多在封印圣匣、降临祭品和首领身上</small></h3><div class="duty">${Object.values(RELICS).map(d => `<div><b>${d.icon} ${d.name}</b>${d.cd > 1 ? ` <small class="dim">按 T · ${d.cd} 秒</small>` : d.cd ? ' <small class="dim">按 T · 一次性</small>' : ''}<p><em>得</em> ${d.gain}</p><p><i>失</i> ${d.curse}</p></div>`).join('')}</div>
+      <h3>委托 <small>每局随机两条，完成并活着撤离才有赏金</small></h3><div class="duty">${Object.values(JOBS).map(d => `<div><b>${d.name}</b><p>${d.desc} · <em>£${d.money}</em></p></div>`).join('')}</div>
+      <h3>海里来的东西</h3><table><tr><th>名称</th><th>生命</th><th>伤害</th><th>习性</th></tr>${[['deep', '先在暗处跟踪，被盯住就躲开。蓄力扑击，扑空后会露出破绽'], ['cult', '远处吟唱，连发三枚咒火'], ['brute', '沉重的砸击会击飞你'], ['lure', '假扮成街灯。它的灯光不会让你平静'], ['shog', '盘踞教堂。尖啸会把人拖向它，并重创理智']].map(([k, t]) => { const m = MONSTERS[k as 'deep']; return `<tr><td>${m.name}</td><td>${m.hp}</td><td>${m.damage}</td><td>${t}</td></tr>`; }).join('')}</table>
       <h3>禁忌契约 <small>共 ${AUGMENTS.length} 种，升级时三选一，只在本局有效</small></h3><div class="augs">${AUGMENTS.map(a => `<div class="${a.tier}"><span>${a.icon}</span><b>${a.name}</b><small>${TIER_NAME[a.tier]}</small><p>${a.desc}</p></div>`).join('')}</div></div></section>`;
   }
   set() {
@@ -67,6 +70,7 @@ export class Menu {
     const p = this.p!, s = m.settle; $('result').className = `screen ${m.win ? 'win' : 'lose'}`;
     $('result').innerHTML = `<div class="sheet"><h1>${m.win ? '走出雾港' : '葬身雾中'}</h1><p>${esc(m.reason)}${m.win ? '' : '，携带的一切都留在了雾里'}</p><div class="rec"><div><b>${m.kills}</b>击倒对手</div><div><b>${m.mons}</b>放逐怪物</div><div><b>${clock(m.time)}</b>存活</div><div><b>£${valueOf(m.items).toLocaleString()}</b>${m.win ? '带出' : '损失'}</div></div>
       ${s ? `<div class="xp"><span>经验 +${s.xp}</span><div class="track"><div style="width:${(p.xp / levelNeed(p.level)) * 100}%"></div></div><span>Lv ${s.level}${s.levels ? ` <em>升级！获得 ${s.levels} 点学识</em>` : ''}</span></div>` : ''}
+      ${s?.jobs.length ? `<div>${s.jobs.map(j => `<div class="jobline ${j.ok && m.win ? 'ok' : ''}"><span>${j.ok ? '✓' : '✗'} ${JOBS[j.id].name}</span><span>${j.ok && m.win ? `+£${JOBS[j.id].money}` : j.ok ? '没能活着领赏' : '未完成'}</span></div>`).join('')}</div>` : ''}
       ${m.items.length ? `<h3>${m.win ? '带回的遗物' : '失去的遗物'}</h3><div class="grid">${m.items.map(i => cell(i, 'disabled')).join('')}</div>` : ''}${m.augs.length ? `<h3>缔结的契约</h3><div class="build">${m.augs.map(i => { const a = augment(i); return `<span class="${a.tier}" title="${a.desc}">${a.icon} ${a.name}</span>`; }).join('')}</div>` : ''}
       <div class="row">${btn('back', solo ? '返回事务所' : '返回房间', 'main')}${solo ? btn('again', '再来一局') : ''}${canWatch ? btn('watch', '观战') : ''}</div></div>`;
   }
