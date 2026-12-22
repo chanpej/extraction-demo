@@ -14,10 +14,12 @@ export class Brain {
   private q = 0; private yaw = 0; private pitch = 0; private foe: Foe | null = null; private seen = 0; private lost = 99; private senseT = Math.random() * 0.2; private planT = 0; private path: P2[] = []; private goal: P2 | null = null; private box: Box | null = null; private boxT = 0; private done = new Set<number>(); private lootT = 0;
   private strafe = 1; private strafeT = 0; private err = new THREE.Vector2(); private errT = 0; private hideT = 0; private hide: P2[] = []; private bits = 0; private stuckT = 0; private stuckP = new THREE.Vector3(); private side = 0; private leaving = false; private altHold = 0; private altWait = 1; private readonly greed: number; private readonly patience: number; private readonly chase: number;
   constructor(private room: Room, private me: Agent, private diff: number) { this.greed = 2000 + Math.random() * 6500; this.patience = Math.random() * 200; this.chase = 2 + Math.random() * 4; this.yaw = me.f.yaw; }
+  /** 搭档的主人；活着时一切以跟随他为先 */
+  private get boss() { const l = this.me.leader; return l?.alive ? l : null; }
   private sense() {
-    const me = this.me, eye = me.f.eye(), S = SKILL[this.diff]; let best: Foe | null = null, score = Infinity;
+    const boss = this.boss, calm = !!boss && boss.quiet && boss.exposed <= 0 && boss.sinceHit > 4, me = this.me, eye = me.f.eye(), S = SKILL[this.diff]; let best: Foe | null = null, score = Infinity;
     const consider = (id: number, pos: THREE.Vector3, aim: THREE.Vector3, w: number, hidden: boolean, k: number, agent: boolean) => {
-      const dx = pos.x - me.f.pos.x, dz = pos.z - me.f.pos.z, dist = Math.hypot(dx, dz), known = me.lastFoe === id && me.sinceHit < 4; if (dist > (known ? 48 : this.foe?.id === id ? S.range * 1.35 : S.range) * k || (hidden && dist > 3.5)) return;
+      const dx = pos.x - me.f.pos.x, dz = pos.z - me.f.pos.z, dist = Math.hypot(dx, dz), known = me.lastFoe === id && me.sinceHit < 4; if (boss && !known && (calm || Math.hypot(pos.x - boss.f.pos.x, pos.z - boss.f.pos.z) > 17)) return; if (dist > (known ? 48 : this.foe?.id === id ? S.range * 1.35 : S.range) * k || (hidden && dist > 3.5)) return;
       const front = (-dx * Math.sin(this.yaw) - dz * Math.cos(this.yaw)) / Math.max(dist, 0.1); if (front < 0.15 && dist > 6 && !known) return; const s = dist * w * (this.foe?.id === id ? 0.6 : 1) * (known ? 0.6 : 1); if (s < score && this.room.world.sees(eye, aim)) { score = s; best = { id, pos, aim, dist, agent }; }
     };
     for (const a of this.room.agents) if (a !== me && a.alive && a.team !== me.team) consider(a.id, a.f.pos, a.f.chest(), 0.85, a.f.cloakT > 0, a.member && MATCH.time - this.room.left < TRUCE[this.room.opts.diff] && !me.member ? 0.26 : a.brain ? (this.room.extractOpen ? 0.65 : 0.45) : 1, true); // AI 之间不主动远距离开战，把对手留给真人
@@ -25,6 +27,7 @@ export class Brain {
   }
   private go(p: P2) { this.goal = p; this.path = this.room.world.nav.path(this.me.f.pos, p); }
   private plan() {
+    const boss = this.boss; if (boss) { const p = this.me.f.pos, b = boss.f.pos, d = Math.hypot(p.x - b.x, p.z - b.z); this.box = null; this.leaving = false; if (d > 4.5) { const n = this.room.world.nav.randomNear(b.x, b.z, 1.6, 3.4) ?? b; this.go(n); } else if (d > 2) this.path = []; return; }
     const me = this.me, room = this.room, f = me.f, value = valueOf(me.bag.map(i => i[1])), full = room.used(me) >= me.cap - 1; if (!this.leaving && room.extractOpen && room.left < MATCH.time - MATCH.extractOpen - this.patience && (value > this.greed || full || room.left < 230 || me.san < 12)) { this.leaving = true; this.box = null; }
     if (me.san < 34 && !me.bag.some(i => ITEMS[i[1]].kind === 'tonic') && !room.world.lit(f.pos.x, f.pos.z) && !this.leaving) { const l = room.world.lamps.map(p => ({ p, d: Math.hypot(p.x - f.pos.x, p.z - f.pos.z) })).sort((a, b) => a.d - b.d)[0]; this.box = null; this.go(l.p); return; } if (me.san < 60 && me.dread < 0.3 && room.world.lit(f.pos.x, f.pos.z) && !this.leaving && me.san > 0 && !this.path.length) return;
     if (this.leaving) { const e = room.extracts.map(p => ({ p, d: Math.hypot(p.x - f.pos.x, p.z - f.pos.z) })).sort((a, b) => a.d - b.d)[0]; if (e.d > 1.5) this.go(e.p); else this.path = []; return; }
@@ -38,6 +41,7 @@ export class Brain {
   }
   think(dt: number): Cmd {
     const me = this.me, f = me.f, S = SKILL[this.diff], hero = f.hero, melee = HEROES[hero].melee; this.bits = 0; let wx = 0, wz = 0, look: THREE.Vector3 | null = null; if ((this.senseT -= dt) <= 0) { this.senseT = 0.13; if (!this.sense()) this.lost += 0.13; }
+    if (this.boss && this.foe && Math.hypot(this.boss.f.pos.x - f.pos.x, this.boss.f.pos.z - f.pos.z) > 19) { this.foe = null; this.lost = 99; this.planT = 0; } // 不恋战，先跟上
     const foe = this.foe, visible = !!foe && this.lost < 0.2, hpK = me.hp / f.mods.hp, weak = hpK < 0.35 && f.ult < 1 && !f.hunting, has = (k: 'med' | 'tonic') => me.bag.some(i => ITEMS[i[1]].kind === k); this.altWait -= dt;
     if (foe && this.lost > this.chase) this.foe = null;
     if (foe && this.lost < this.chase) {
@@ -46,7 +50,8 @@ export class Brain {
       const dx = foe.pos.x - f.pos.x, dz = foe.pos.z - f.pos.z, l = Math.max(d, 0.1), fx = dx / l, fz = dz / l, push = weak ? -1 : !visible ? 0 : d > ideal * 1.25 ? 1 : d < ideal * (melee ? 0.4 : 0.55) ? -0.8 : 0, sw = melee ? (d > 4 ? 0.3 : 0.45) : 1; wx = fx * push - fz * this.strafe * sw; wz = fz * push + fx * this.strafe * sw;
       // 重伤或正在凝聚法力：找一处对手看不见的地方躲
       if (visible && (weak || (f.reloadT > 0.4 && d > 7))) { if ((this.hideT -= dt) <= 0) { this.hideT = 1; this.hide = []; const at = new THREE.Vector3(), nav = this.room.world.nav; for (let i = 0; i < 10; i++) { const p = nav.randomNear(f.pos.x, f.pos.z, 2.5, 10); if (p && Math.hypot(p.x - foe.pos.x, p.z - foe.pos.z) > d * 0.7 && !this.room.world.sees(foe.aim, at.set(p.x, 1.2, p.z))) { this.hide = nav.path(f.pos, p); break; } } } while (this.hide.length && Math.hypot(this.hide[0].x - f.pos.x, this.hide[0].z - f.pos.z) < 0.6) this.hide.shift(); const h = this.hide[0]; if (h) { const k = Math.hypot(h.x - f.pos.x, h.z - f.pos.z); wx = (h.x - f.pos.x) / k; wz = (h.z - f.pos.z) / k; } }
-      if (!visible) { if (weak && this.lost > 1) this.heal(has); else { if (!this.path.length || (this.planT -= dt) <= 0) { this.planT = 1; this.go(foe.pos); } const s = this.follow(); wx = s.x; wz = s.z; } }
+      if (visible && d > (melee ? 6 : 20) && !weak) this.bits |= BTN.run;
+      if (!visible) { this.bits |= BTN.run; if (weak && this.lost > 1) this.heal(has); else { if (!this.path.length || (this.planT -= dt) <= 0) { this.planT = 1; this.go(foe.pos); } const s = this.follow(); wx = s.x; wz = s.z; } }
       if ((this.errT -= dt) <= 0) { this.errT = 0.25 + Math.random() * 0.3; const e = S.err * (0.4 + Math.random()) * (1 + Math.max(0, 1 - this.seen) * 0.8), a = Math.random() * 6.28; this.err.set(Math.cos(a) * e, Math.sin(a) * e * 0.6); }
       if (ready) {
         if (melee ? d < 3.1 : d < 34) this.bits |= BTN.fire;
@@ -57,8 +62,8 @@ export class Brain {
         if (f.ult >= 1 && ((hero === 'warden' && d < 12) || (hero === 'rivet' && d < 7) || (hero === 'binder' && d < 20 && d > 4) || (hero === 'lantern' && hpK < 0.4))) this.bits |= BTN.ult;
       }
     } else {
-      if (this.foe) { this.foe = null; this.path = []; this.planT = 0; } const busy = this.loot(dt); if ((this.planT -= dt) <= 0 && !busy) { this.planT = 2.5; this.plan(); } if (hpK < 0.75 && has('med')) this.heal(has); else if (me.san < 40 && has('tonic')) this.bits |= BTN.tonic; if (hero === 'lantern' && f.skill > 0 && (hpK < 0.6 || me.san < 30)) this.bits |= BTN.skill;
-      if (busy && this.box) look = this.box.center; else { const s = this.follow(); wx = s.x; wz = s.z; if (!this.path.length) this.yaw += dt * 0.9; } if (f.mods.mag > 0 && f.mag < f.mods.mag * 0.5) this.bits |= BTN.reload;
+      if (this.foe) { this.foe = null; this.path = []; this.planT = 0; } const boss = this.boss, busy = boss ? false : this.loot(dt); if ((this.planT -= dt) <= 0 && !busy) { this.planT = boss ? 0.45 : 2.5; this.plan(); } if (boss?.quiet) this.bits |= BTN.sneak; else if (this.path.length && (!boss || boss.f.running || Math.hypot(boss.f.pos.x - f.pos.x, boss.f.pos.z - f.pos.z) > 7)) this.bits |= BTN.run; if (hpK < 0.75 && has('med')) this.heal(has); else if (me.san < 40 && has('tonic')) this.bits |= BTN.tonic; if (hero === 'lantern' && f.skill > 0 && (hpK < 0.6 || me.san < 30)) this.bits |= BTN.skill;
+      if (busy && this.box) look = this.box.center; else { const s = this.follow(); wx = s.x; wz = s.z; if (!this.path.length) { if (this.boss) { const y = this.boss.f.yaw; this.yaw += Math.atan2(Math.sin(y - this.yaw), Math.cos(y - this.yaw)) * dt * 2; } else this.yaw += dt * 0.9; } } if (f.mods.mag > 0 && f.mag < f.mods.mag * 0.5) this.bits |= BTN.reload;
     }
     // 转头：受转速限制，并带有随时间变化的误差
     const want = look ? { a: Math.atan2(-(look.x - f.pos.x), -(look.z - f.pos.z)) + this.err.x, p: Math.atan2(look.y - f.pos.y - 1.62, Math.hypot(look.x - f.pos.x, look.z - f.pos.z)) + this.err.y } : wx || wz ? { a: Math.atan2(-wx, -wz), p: 0 } : { a: this.yaw, p: 0 };

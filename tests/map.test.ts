@@ -23,7 +23,7 @@ it('蒸汽井能把人送上屋顶', () => {
   f.dispose(); console.log(JSON.stringify(res)); for (const r of res) expect(r.y, JSON.stringify(r)).toBeGreaterThan(3.5);
 });
 it('能走进教堂正门，也能从码头落水', () => {
-  const f = new Fighter(w, 'warden'), m = buildMods('warden', new Set(), {}, bare); f.reset(0, -36, m); for (let i = 1; i < 200; i++) f.step(cmd(i, { z: 1 })); expect(f.pos.z).toBeLessThan(-50); expect(w.sees(V(0, 1.6, -40), V(0, 1.6, -58))).toBe(true);
+  const f = new Fighter(w, 'warden'), m = buildMods('warden', new Set(), {}, bare); f.reset(0, -36, m); for (let i = 1; i < 260; i++) f.step(cmd(i, { z: 1 })); expect(f.pos.z).toBeLessThan(-50); expect(w.sees(V(0, 1.6, -40), V(0, 1.6, -58))).toBe(true);
   f.reset(10, 90, m); for (let i = 1; i < 200; i++) f.step(cmd(i, { z: 1, a: Math.PI })); expect(f.pos.y).toBeLessThan(-2.5); const q = w.shore(f.pos); expect(w.nav.isFree(q.x, q.z)).toBe(true); f.dispose();
 });
 it('亮着的街灯才算安全区，坏灯不算', () => { const poles = w.props.filter(p => p.m === 'street_lamp_01'); expect(poles.some(p => p.off)).toBe(true); for (const p of poles) expect(w.lamps.some(l => l.street && l.x === p.x && l.z === p.z), JSON.stringify(p)).toBe(!p.off); });

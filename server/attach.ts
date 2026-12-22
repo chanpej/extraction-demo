@@ -2,6 +2,7 @@ import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { HEROES } from '../src/sim/config';
 import { STEP } from '../src/sim/fighter';
 import { applyOp } from '../src/sim/profile';
 import type { C2S, S2C } from '../src/sim/protocol';
@@ -54,7 +55,7 @@ export async function attachGameServer(http: Server, o: { db: string; exclusive?
       if (!s) return; const p = s.member.profile;
       switch (m.t) {
         case 'op': { if (s.member.agent?.alive) { fail('行动中无法调整装备'); return; } const e = applyOp(p, m.op); if (e) fail(e); else store.save(s.key, p); send({ t: 'profile', p }); s.room?.refresh(); return; }
-        case 'solo': { const r = newRoom('solo'); if (r) r.opts = { mode: 'ffa', bots: 6, diff: Math.max(0, Math.min(2, Math.floor(+m.diff || 0))) }; if (r) r.drill = m.drill === true; enter(r, true); return; }
+        case 'solo': { const r = newRoom('solo'); if (r) r.opts = { mode: 'ffa', bots: 6, diff: Math.max(0, Math.min(2, Math.floor(+m.diff || 0))) }; if (r) { r.drill = m.drill === true; r.mate = !r.drill && typeof m.mate === 'string' && Object.hasOwn(HEROES, m.mate) ? m.mate : null; } enter(r, true); return; }
         case 'quick': { const r = [...rooms.values()].find(x => x.kind === 'quick' && x.phase === 'lobby' && x.members.length < 6) ?? newRoom('quick'); if (r && !r.members.length) { r.opts = { mode: 'ffa', bots: 7, diff: 1 }; r.auto = 20; } enter(r); return; }
         case 'create': enter(newRoom('private')); return;
         case 'join': { const code = String(m.code ?? '').trim().toUpperCase().slice(0, 4), r = rooms.get(code); if (!r || r.kind === 'solo') { fail(`房间 ${code} 不存在`); return; } if (s.room === r) return; enter(r); return; }

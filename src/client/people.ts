@@ -71,7 +71,7 @@ function keep(o: THREE.SkinnedMesh, test: (n: string) => boolean) { const ok = n
 const under = new Map<string, THREE.BufferGeometry[]>();
 let boneList: string[] = [];
 function rig() { const model = SkeletonUtils.clone(A!.models.soldier.scene), bones: Bones = {}, skins: THREE.SkinnedMesh[] = []; model.traverse(o => { if (o instanceof THREE.Bone) bones[o.name.replace(/mixamorig:?/, '')] = o; if (o instanceof THREE.SkinnedMesh) skins.push(o); }); if (!boneList.length) boneList = Object.keys(bones); return { model, bones, skins }; }
-function coat(id: string) { let g = coats.get(id); if (!g) { if (!boneList.length) rig(); const p: Prim[] = id in LOOKS ? LOOKS[id as HeroId] : BEASTS[id as 'deep']; g = levels(sculpt(p, id in LOOKS || id === 'cult' ? 0.0135 : 0.0105, boneList, ripple)); coats.set(id, g); } return g; }
+function coat(name: string) { const id = name === 'fry' ? 'deep' : name; let g = coats.get(id); if (!g) { if (!boneList.length) rig(); const p: Prim[] = id in LOOKS ? LOOKS[id as HeroId] : BEASTS[id as 'deep']; g = levels(sculpt(p, id in LOOKS || id === 'cult' ? 0.0135 : 0.0105, boneList, ripple)); coats.set(id, g); } return g; }
 
 // ---------- 武器 ----------
 const HELD: Partial<Record<HeroId, { id: ModelId; s: number; y: number; tip: number; ry: number }>> = { warden: { id: 'antique_estoc', s: 0.86, y: 0, tip: 1.08, ry: 0 }, rivet: { id: 'ornate_war_hammer', s: 1.95, y: 0.02, tip: 1.02, ry: 0 } };

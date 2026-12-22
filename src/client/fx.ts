@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { OrbKind } from '../sim/protocol';
+import { REACTS, type ReactId } from '../sim/build';
+import type { BoomKind, OrbKind } from '../sim/protocol';
 import { ambientAt } from './gi';
 import { fade } from './scene';
 
@@ -12,7 +13,7 @@ interface Bolt { line: THREE.Line; t: number; max: number }
 function rim(color: number) { return new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { c: { value: new THREE.Color(color) }, o: { value: 1 } }, vertexShader: 'varying float f; void main(){ vec4 w=modelViewMatrix*vec4(position,1.); f=1.-abs(dot(normalize(normalMatrix*normal),normalize(w.xyz))); gl_Position=projectionMatrix*w; }', fragmentShader: 'varying float f; uniform vec3 c; uniform float o; void main(){ gl_FragColor=vec4(c*(pow(f,2.6)*1.2+.03)*o*o,1.); }' }); }
 /** 冲击波与电弧的样本，用于预热 */
 export const rims = (): THREE.Object3D[] => [new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), rim(0xffffff)), new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 1, 0)]), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }))];
-export const ORB_COLOR = [0x8a4aff, 0xb060ff, 0xffa040, 0xff5a20, 0x7ad050] as const;
+export const ORB_COLOR = [0x8a4aff, 0xb060ff, 0xffa040, 0xff5a20, 0x7ad050, 0xff3040] as const;
 
 /** 粒子（发光）、烟尘血雾（遮挡）、弹道、冲击波。全部放在雾气合成之后的特效层 */
 export class Fx {
@@ -30,10 +31,22 @@ export class Fx {
   gore(p: THREE.Vector3, dir: THREE.Vector3, heavy: boolean, fish: boolean) { const c = fish ? 0x1a2e14 : 0x3a0406, d = fish ? 0x5a8a3a : 0xc01810; this.puff(p, c, heavy ? 9 : 5, 1.6, 0.34, 0.55, 0.62, 1.5, dir, 1.8); this.puff(p, c, heavy ? 16 : 8, 5, 0.07, 0.5, 0.95, 13, dir, 0); this.emit(p, d, heavy ? 8 : 4, 4, 0.05, 0.3, 11, dir, 0.7); }
   sparks(p: THREE.Vector3, dir?: THREE.Vector3, n = 14, c = 0xffc070) { this.emit(p, c, n, 7, 0.045, 0.35, 14, dir, 2.6); this.emit(p, c, 1, 0, 0.7, 0.09, 0, undefined, 1.4); }
   impact(p: THREE.Vector3, k: OrbKind) { this.emit(p, ORB_COLOR[k], 16, 5, 0.07, 0.35, 5); this.emit(p, ORB_COLOR[k], 1, 0.2, 0.42, 0.13, 0); if (k === 4) this.puff(p, 0x1c2a14, 10, 3, 0.3, 0.6, 0.6, 8); }
-  blast(p: THREE.Vector3, r: number, k: 'corpse' | 'slam' | 'howl' | 'wall') {
+  blast(p: THREE.Vector3, r: number, k: BoomKind) {
     if (k === 'howl') { for (let i = 0; i < 3; i++) this.shell(p.clone().setY(p.y + 1.5), r * (0.5 + i * 0.25), 0x5a9a70, 0.5 + i * 0.2, false); this.puff(p.clone().setY(1), 0x0c1410, 26, 9, 1.1, 1, 0.4, 0); return; }
     if (k === 'wall') { this.puff(p, 0x4a443c, 16, 4.5, 0.55, 0.7, 0.55, 2.5); this.puff(p, 0x2a2622, 14, 6.5, 0.09, 0.8, 1, 14, undefined, 0); this.emit(p, 0xffc890, 6, 5, 0.05, 0.3, 12); this.shell(p.clone().setY(0.1), r, 0x8a7a60, 0.32, true); return; }
+    if (k === 'flare') { this.shell(p, r, 0xff9a40, 0.3, false); this.emit(p, 0xffa040, 22, 7, 0.1, 0.45, 4); this.emit(p, 0xffd890, 2, 0.5, 0.7, 0.14, 0); this.light(p, 0xffa040, 24); return; }
+    if (k === 'steam') { this.shell(p, r, 0xc8eef4, 0.38, false); this.puff(p, 0x9aa0a0, 20, r * 1.9, 0.8, 0.9, 0.4, -0.6); this.emit(p, 0xd8f4f8, 14, r * 2.2, 0.06, 0.4, 5); return; }
     const c = k === 'slam' ? 0xffa050 : 0xd83020; this.shell(p, r, c, 0.4, false); this.shell(p.clone().setY(p.y - 0.8), r * 1.15, c, 0.55, true); this.emit(p, c, 46, r * 3, 0.13, 0.65, 9); this.emit(p, 0xffd090, 5, r * 0.6, 1.5, 0.2, 0, undefined, 1); this.puff(p, k === 'slam' ? 0x5a5650 : 0x2a0606, 30, r * 1.8, 0.9, 1.3, 0.5, -0.6); this.light(p, c, 60);
+  }
+  /** 六种印记反应各有各的样子。c0 是目标中心，p 是朝向玩家一侧的表面：火花从这里迸出，才不会被身体挡住 */
+  react(c0: THREE.Vector3, p: THREE.Vector3, k: ReactId, co: boolean) {
+    const c = REACTS[k].color, big = co ? 1.35 : 1; this.emit(p, 0xffffff, 1, 0, 0.34 * big, 0.09, 0); this.emit(p, c, 1, 0, 0.8 * big, 0.16, 0); this.emit(p, c, co ? 34 : 22, 9, 0.05, 0.42, 7); this.light(p, c, 13 * big);
+    if (k === 'boil') { this.shell(c0, 1.05 * big, c, 0.2, false); this.emit(p, 0xff4020, 26, 6, 0.09, 0.55, 8); this.emit(p, 0xffa040, 14, 4, 0.12, 0.4, -4); this.puff(p, 0x4a0808, 10, 2.6, 0.4, 0.7, 0.6, -1); }
+    else if (k === 'rite') { this.shell(c0.clone().setY(c0.y - 0.9), 3 * big, c, 0.7, true); this.emit(p, c, 30, 2.2, 0.1, 1.1, -5); this.emit(p, 0xff80e0, 10, 1, 0.16, 0.9, -3); }
+    else if (k === 'rend') { for (let i = 0; i < 3; i++) { const a = Math.random() * 6.28, d = new THREE.Vector3(Math.cos(a), (Math.random() - 0.5) * 0.8, Math.sin(a)); this.sparks(p, d, 12, 0xff6070); } this.puff(p, 0x5a0508, 16, 5, 0.12, 0.6, 0.95, 12, undefined, 0); this.shell(c0, 1.4 * big, c, 0.2, false); }
+    else if (k === 'ghost') { this.shell(c0, 1.9 * big, c, 0.3, false); this.shell(c0.clone().setY(c0.y - 0.9), 4.5, c, 0.5, true); this.emit(p, 0x9a7aff, 34, 7, 0.14, 0.7, -2); this.puff(p, 0x100820, 14, 3.4, 0.7, 0.8, 0.6, -0.8); }
+    else if (k === 'blast') { this.shell(c0, 1.7 * big, c, 0.22, false); this.shell(c0.clone().setY(c0.y - 1), 4.6, 0x8a7a60, 0.4, true); this.puff(c0, 0xa8a49c, 26, 8.5, 0.6, 0.9, 0.42, -0.9); this.emit(p, 0xffc070, 26, 9, 0.09, 0.5, 9); }
+    else { this.shell(c0.clone().setY(c0.y - 0.9), 2.2 * big, c, 0.8, true); this.emit(p, c, 22, 2, 0.1, 0.9, 4); this.puff(p, 0x081428, 12, 1.6, 0.6, 0.9, 0.6, 0.4); }
   }
   /** 只存在一帧的光晕 */
   halo(p: THREE.Vector3, color: number, size: number) { this.halos.push({ p, c: C.setHex(color).clone(), s: size }); }
@@ -54,7 +67,7 @@ export class Fx {
 export class OrbView {
   readonly root = new THREE.Group(); private core: THREE.Mesh; private aura: THREE.Sprite; private tail: THREE.Mesh; private t = 0; private r: number;
   constructor(readonly k: OrbKind, dot: THREE.Texture) {
-    const c = new THREE.Color(ORB_COLOR[k]), r = (this.r = [0.09, 0.11, 0.08, 0.1, 0.24][k]); this.core = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 2), new THREE.ShaderMaterial({ uniforms: { c: { value: c }, d: { value: k < 2 ? 1 : 0 } }, vertexShader: 'varying float f; void main(){ vec4 w=modelViewMatrix*vec4(position,1.); f=abs(dot(normalize(normalMatrix*normal),normalize(w.xyz))); gl_Position=projectionMatrix*w; }', fragmentShader: 'varying float f; uniform vec3 c; uniform float d; void main(){ vec3 v=mix(c*3.2+.6, mix(c*4.,vec3(.01,0.,.03),smoothstep(.35,.75,f)), d); gl_FragColor=vec4(v,1.); }' }));
+    const c = new THREE.Color(ORB_COLOR[k]), r = (this.r = [0.09, 0.11, 0.08, 0.1, 0.24, 0.2][k]); this.core = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 2), new THREE.ShaderMaterial({ uniforms: { c: { value: c }, d: { value: k < 2 ? 1 : 0 } }, vertexShader: 'varying float f; void main(){ vec4 w=modelViewMatrix*vec4(position,1.); f=abs(dot(normalize(normalMatrix*normal),normalize(w.xyz))); gl_Position=projectionMatrix*w; }', fragmentShader: 'varying float f; uniform vec3 c; uniform float d; void main(){ vec3 v=mix(c*3.2+.6, mix(c*4.,vec3(.01,0.,.03),smoothstep(.35,.75,f)), d); gl_FragColor=vec4(v,1.); }' }));
     this.aura = new THREE.Sprite(new THREE.SpriteMaterial({ map: dot, color: c.clone().multiplyScalar(1.3), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })); this.aura.scale.setScalar(r * 9); this.tail = new THREE.Mesh(new THREE.ConeGeometry(r * 0.95, 1.5, 10, 1, true).rotateX(-Math.PI / 2).translate(0, 0, -0.75), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { c: { value: c } }, vertexShader: 'varying float h; void main(){ h=clamp(1.+position.z/1.5,0.,1.); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: 'varying float h; uniform vec3 c; void main(){ gl_FragColor=vec4(c*h*h*1.3,1.); }' })); this.root.add(this.core, this.aura, this.tail);
   }
   update(dt: number, v: THREE.Vector3, fx: Fx, cam: THREE.Vector3) { this.t += dt; const d = this.root.position.distanceTo(cam), k = Math.min(1, Math.max(0, (d - 1.2) / 5)), along = Math.abs(v.clone().normalize().dot(this.root.position.clone().sub(cam).normalize())); this.aura.scale.setScalar(this.r * (3 + 6 * k)); this.aura.material.opacity = 0.35 + 0.65 * k; this.tail.visible = along < 0.985 && d > 2.5; this.root.quaternion.setFromUnitVectors(Z, v.clone().normalize()); this.aura.material.rotation = this.t * 5; this.core.scale.setScalar(1 + Math.sin(this.t * 30) * 0.12); if (d > 3 && Math.random() < dt * 45) fx.emit(this.root.position, ORB_COLOR[this.k], 1, 0.7, 0.13, 0.4, this.k === 2 || this.k === 3 ? -2 : 0); }

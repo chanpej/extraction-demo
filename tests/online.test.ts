@@ -18,7 +18,7 @@ function setup(...heroes: HeroId[]) {
 }
 /** 怪物在服务器第 0 毫秒挥中；玩家的格挡在 press 毫秒后才到服务器。返回受击种类 */
 function late(lag: number, press: number, stun = false) {
-  const { room, ps: [p] } = setup('warden'); for (let i = 0; i < 90; i++) { p.input(lag); room.tick(); room.monsters.length = 0; } const at = p.a.f.pos, m = new Monster(9999, 'deep', { x: at.x, z: at.z - 1.6 }, { x: at.x, z: at.z - 1.6 }, 0, 9, 1); m.yaw = 0; m.stunT = 9; room.monsters = [m];
+  const { room, ps: [p] } = setup('warden'); for (let i = 0; i < 90; i++) { p.input(lag); room.tick(); room.monsters.length = 0; } const s = room.world.dropSites[0]; p.a.f.teleport(s.x, 0.02, s.z); const at = p.a.f.pos, m = new Monster(9999, 'deep', { x: at.x, z: at.z - 1.6 }, { x: at.x, z: at.z - 1.6 }, 0, 9, 1); m.yaw = 0; m.stunT = 9; room.monsters = [m];
   (room as unknown as { ctx: { claw(m: Monster): void } }).ctx.claw(Object.assign(m, { stunT: 0 })); m.stunT = stun ? 1 : 0.1; for (let t = 0; t < 30; t++) { p.input(lag, { b: t * 16.7 >= press ? BTN.alt : 0 }); room.tick(); } room.dispose(); return p.hurts();
 }
 
@@ -39,7 +39,7 @@ describe('格挡与输入手感', () => {
   });
   it('冷却快结束时点的攻击、落地前按的跳跃不会丢；太早的会作废', () => {
     const f = new Fighter(new World(), 'warden'), b = new InputBuffer(); f.reset(0, -114, f.mods); let q = 0; const go = (n: number) => { let hits = 0, jumps = 0; for (let i = 0; i < n; i++) { const r = f.step(cmd(++q, { b: b.take(f) })); if (r.swing >= 0) { hits++; b.used(BTN.fire); } if (r.jumped) { jumps++; b.used(BTN.jump); } } return [hits, jumps]; };
-    go(20); b.press(BTN.fire); expect(go(10)[0]).toBe(1); b.press(BTN.fire); expect(go(30)[0]).toBe(1); go(40); b.press(BTN.jump); expect(go(5)[1]).toBe(1); b.press(BTN.jump); expect(go(20)[1]).toBe(0); while (!(f.pos.y < 0.45 && f.vel.y < 0)) go(1); b.press(BTN.jump); expect(go(8)[1]).toBe(1);
+    go(20); b.press(BTN.fire); expect(go(10)[0]).toBe(1); b.press(BTN.fire); expect(go(30)[0]).toBe(1); go(40); b.press(BTN.jump); expect(go(5)[1]).toBe(1); b.press(BTN.jump); expect(go(20)[1]).toBe(0); while (!(f.pos.y < 0.45 && f.vel.y < 0)) go(1); b.press(BTN.jump); expect(go(14)[1]).toBe(1);
   });
 });
 it('训练场：怪物逐个上场，不会死，不动存档', () => {

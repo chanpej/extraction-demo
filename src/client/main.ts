@@ -9,6 +9,7 @@ import { initAudio, listen, setHeat, setVolume, sfx } from './audio';
 import { loadAssets, type Assets } from './assets';
 import { Conn } from './conn';
 import { ambientAt } from './gi';
+import { Ears } from './ears';
 import { Fx } from './fx';
 import { $, Hud, show, text } from './hud';
 import { Match, samples, type Kit } from './match';
@@ -36,7 +37,7 @@ class App {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }); this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap; this.renderer.shadowMap.autoUpdate = false; this.renderer.autoClear = false; this.camera.rotation.order = 'YXZ';
     this.stage = new Stage(new World(), this.renderer, assets, weakGpu()); this.fx = new Fx(this.stage.scene, this.stage.glow, this.stage.dot); this.view = new ViewModel(this.stage.env); this.post = new Post(this.renderer, assets.tex.sand.c);
     this.joinCode = new URLSearchParams(location.search).get('room'); if (weakGpu()) { this.autoQ = this.baseQ = 'medium'; this.dprK = this.baseK = Math.min(1, Math.sqrt(1.02e6 / (innerWidth * innerHeight * Math.min(devicePixelRatio, 1) ** 2))); } this.applyQuality(); this.warm = ([...HERO_IDS, ...MONSTER_IDS] as const).map(k => makeBody(k)); performance.mark('stage'); this.spare = samples(this.stage.dot); this.post.tone();  addEventListener('resize', () => this.resize()); this.events(); setVolume(settings.fx, settings.music);
-    this.conn = new Conn(m => this.receive(m), (on, msg) => { text('net', msg); show('net', !on); if (!on && this.match) { this.match.dispose(); this.match = null; this.toMenu(); } }); this.kit = { stage: this.stage, fx: this.fx, view: this.view, hud: this.hud, camera: this.camera, canvas, conn: this.conn };
+    this.conn = new Conn(m => this.receive(m), (on, msg) => { text('net', msg); show('net', !on); if (!on && this.match) { this.match.dispose(); this.match = null; this.toMenu(); } }); this.kit = { ears: new Ears($<HTMLCanvasElement>('ears')), stage: this.stage, fx: this.fx, view: this.view, hud: this.hud, camera: this.camera, canvas, conn: this.conn };
   }
 
   /** 编译全部着色器并算好阴影；分步进行，载入画面不会卡死 */
@@ -83,13 +84,13 @@ class App {
     const c = this.conn, m = this.match, i = d.i ?? '', n = Number(i), u = this.menu;
     switch (a) {
       case 'tab': u.tab = i as Tab; u.render(); break; case 'hero': this.op({ k: 'hero', id: i as never }); break; case 'diff': u.setDiff(n); u.render(); break;
-      case 'solo': c.send({ t: 'solo', diff: u.diff }); break; case 'drill': c.send({ t: 'solo', diff: u.diff, drill: true }); break; case 'quick': c.send({ t: 'quick' }); break; case 'create': c.send({ t: 'create' }); break; case 'leave': c.send({ t: 'leave' }); break; case 'start': c.send({ t: 'start' }); break; case 'mode': this.opts({ mode: i as Mode }); break; case 'bots': this.opts({ bots: n }); break; case 'rdiff': this.opts({ diff: n }); break;
+      case 'solo': c.send({ t: 'solo', diff: u.diff, mate: u.mate || null }); break; case 'mate': u.setMate(i as never); u.render(); break; case 'drill': c.send({ t: 'solo', diff: u.diff, drill: true }); break; case 'quick': c.send({ t: 'quick' }); break; case 'create': c.send({ t: 'create' }); break; case 'leave': c.send({ t: 'leave' }); break; case 'start': c.send({ t: 'start' }); break; case 'mode': this.opts({ mode: i as Mode }); break; case 'bots': this.opts({ bots: n }); break; case 'rdiff': this.opts({ diff: n }); break;
       case 'copy': { const url = location.origin + location.pathname + `?room=${u.room?.code ?? ''}`; navigator.clipboard?.writeText(url).then(() => this.toast('邀请链接已复制'), () => prompt('复制这个链接发给朋友', url)) ?? prompt('复制这个链接发给朋友', url); break; }
       case 'rename': { const s = prompt('输入新的昵称（最多 12 个字）', u.p?.name ?? ''); if (s) this.op({ k: 'name', name: s }); break; }
       case 'stash': if (right) { sfx.pick(); this.op({ k: 'sell', i: n }); } else if (u.p && ITEMS[u.p.stash[n]]?.kind === 'loot') this.toast('这件物品只能出售（右键）'); else this.op({ k: 'equip', i: n }); break;
       case 'sellLoot': sfx.rare(); this.op({ k: 'sellLoot' }); break; case 'unequip': this.op({ k: 'unequip', slot: d.slot as never, i: n }); break; case 'buy': sfx.pick(); this.op({ k: 'buy', id: i }); break; case 'talent': sfx.level(); this.op({ k: 'talent', id: i as never }); break; case 'respec': this.op({ k: 'respec' }); break;
       case 'take': m?.take(Number(d.u)); break; case 'takeAll': m?.takeAll(); break; case 'bagItem': m?.bagItem(Number(d.u), right); break; case 'closeBag': m?.setOpen(false); break; case 'pick': m?.pick(n); break; case 'reroll': m?.reroll(); break; case 'resume': m?.pause(false); break; case 'quit': { const drill = m?.drill; m?.pause(false); c.send({ t: drill ? 'leave' : 'quit' }); break; }
-      case 'back': { const solo = m?.solo; this.endMatch(); if (solo) c.send({ t: 'leave' }); break; } case 'again': this.endMatch(); c.send({ t: 'solo', diff: u.diff }); break; case 'watch': this.watching = true; show('result', false); this.toast('观战中 · 按 Esc 返回'); break;
+      case 'back': { const solo = m?.solo; this.endMatch(); if (solo) c.send({ t: 'leave' }); break; } case 'again': this.endMatch(); c.send({ t: 'solo', diff: u.diff, mate: u.mate || null }); break; case 'watch': this.watching = true; show('result', false); this.toast('观战中 · 按 Esc 返回'); break;
     }
   }
   private events() {
