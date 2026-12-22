@@ -3,6 +3,7 @@ import { TIER_NAME, augment, xpNeed } from './augments';
 import { ITEMS, RARITY_COLOR, SHOP, WEAPONS, type ShopId } from './config';
 import { save, valueOf } from './save';
 import type { Game } from './game';
+import type { Player } from './player';
 
 const $ = (id: string) => document.getElementById(id)!;
 const show = (id: string, v: boolean) => $(id).classList.toggle('hidden', !v);
@@ -13,16 +14,27 @@ const itemHtml = (id: string, attr: string) => {
   return `<button class="item" ${attr} style="--c:${RARITY_COLOR[i.rarity]}"><span class="ico">${i.icon}</span><span class="nm">${i.name}</span><span class="sub">${i.size} 格 · ¥${i.value}</span></button>`;
 };
 
+/** HUD 所需的数据与操作，单机和联机各实现一份 */
+export interface HudView {
+  readonly online: boolean; readonly status: string; readonly player: Player; readonly weapon: { mag: number; reserve: number }; readonly wi: number;
+  readonly crossGap: number; readonly reloadT: number; readonly bag: string[]; readonly bagUsed: number; readonly bagCap: number;
+  readonly level: number; readonly xp: number; readonly pending: number; readonly threat: number; readonly timeLeft: number;
+  readonly extractT: number; readonly extractK: number; readonly panelOpen: boolean; readonly openBox: { name: string; items: string[]; revealed: number } | null;
+  take(i: number): unknown; useBagItem(i: number): void; closePanel(): void; resume(): void; quit(): void; leaveResult(): void;
+}
+
 export class UI {
   readonly picked = new Set<ShopId>();
   private hitT = 0; private hurtT = 0; private markers: HTMLElement[] = [];
-  constructor(private g: Game) {
+  private g: HudView;
+  constructor(private solo: Game) {
+    this.g = solo; const g = solo;
     $('start').onclick = () => g.startRaid();
-    $('again').onclick = () => g.toMenu();
-    $('resume').onclick = () => g.resume();
-    $('quit').onclick = () => g.finish(false, '放弃行动');
+    $('again').onclick = () => this.g.leaveResult();
+    $('resume').onclick = () => this.g.resume();
+    $('quit').onclick = () => this.g.quit();
     $('sell').onclick = () => g.sellAll();
-    $('closeBag').onclick = () => g.closePanel();
+    $('closeBag').onclick = () => this.g.closePanel();
     $('reroll').onclick = () => g.reroll();
     $('cards').onclick = e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-aug]'); if (b) g.pick(+b.dataset.aug!); };
     $('shop').onclick = e => {
@@ -31,19 +43,24 @@ export class UI {
     };
     $('panel').onclick = e => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-take],[data-bag]'); if (!b) return;
-      if (b.dataset.take) g.take(+b.dataset.take); else g.useBagItem(+b.dataset.bag!);
+      if (b.dataset.take) this.g.take(+b.dataset.take); else this.g.useBagItem(+b.dataset.bag!);
     };
   }
-  screen(name: 'menu' | 'hud' | 'result') { for (const s of ['menu', 'result']) show(s, s === name); show('hud', name === 'hud'); show('pause', false); show('panel', false); show('choose', false); }
+  bind(v: HudView) {
+    this.g = v; $('hud').classList.toggle('online', v.online);
+    text('pauseTitle', v.online ? '菜单（对局仍在进行）' : '已暂停'); text('again', v.online ? '返回房间' : '返回基地');
+    $('pauseBuild').innerHTML = $('resBuild').innerHTML = $('augRow').innerHTML = '';
+  }
+  screen(name: 'menu' | 'hud' | 'result' | 'online') { for (const s of ['menu', 'result', 'online']) show(s, s === name); show('hud', name === 'hud'); show('pause', false); show('panel', false); show('choose', false); }
   choose(v: boolean) {
     show('choose', v); if (!v) return;
-    const g = this.g;
+    const g = this.solo;
     $('cards').innerHTML = g.choices.map((id, i) => { const a = augment(id); return `<button class="aug ${a.tier}" data-aug="${i}"><em>${TIER_NAME[a.tier]}</em><span class="big">${a.icon}</span><b>${a.name}</b><span>${a.desc}</span><kbd>${i + 1}</kbd></button>`; }).join('');
     ($('reroll') as HTMLButtonElement).disabled = g.rerolls <= 0; text('reroll', `[R] 刷新（剩 ${g.rerolls} 次）`);
   }
   /** 当前构筑：HUD 上显示图标，暂停和结算界面显示说明 */
   build() {
-    const list = [...this.g.augs].map(augment);
+    const list = [...this.solo.augs].map(augment);
     $('augRow').innerHTML = list.map(a => `<i class="${a.tier}">${a.icon}</i>`).join('');
     const full = list.map(a => `<div class="item ${a.tier}"><span class="ico">${a.icon}</span><span class="nm">${a.name}</span><span class="sub">${a.desc}</span></div>`).join('');
     $('pauseBuild').innerHTML = full; $('resBuild').innerHTML = full;
@@ -61,7 +78,7 @@ export class UI {
   }
   result(win: boolean, reason: string, items: string[], kills: number, time: number) {
     $('result').classList.toggle('win', win); text('resTitle', win ? '撤离成功' : '行动失败'); text('resReason', reason);
-    text('resStats', `等级 ${this.g.level} · 击杀 ${kills} · 用时 ${clock(time)} · ${win ? '带出' : '损失'}物资 ¥${valueOf(items)}`);
+    text('resStats', `${this.g.online ? '' : `等级 ${this.g.level} · `}击杀 ${kills} · 用时 ${clock(time)} · ${win ? '带出' : '损失'}物资 ¥${valueOf(items)}`);
     $('resItems').innerHTML = items.map(i => itemHtml(i, 'disabled')).join('') || '<p class="dim">没有物资</p>';
   }
   panel() {
@@ -111,7 +128,7 @@ export class UI {
     text('lvl', `Lv ${g.level}`); $('xpBar').style.width = `${(g.xp / xpNeed(g.level)) * 100}%`;
     show('pending', g.pending > 0); text('pending', `按 C 选择海克斯 ×${g.pending}`); text('threat', g.threat ? `威胁等级 ${g.threat}` : '');
     text('timer', clock(g.timeLeft)); $('timer').classList.toggle('low', g.timeLeft < 60);
-    text('bagInfo', `背包 ${g.bagUsed}/${g.bagCap} · ¥${valueOf(g.bag)}`); text('killInfo', `击杀 ${g.kills} · 剩余敌人 ${g.enemies.length}`);
+    text('bagInfo', `背包 ${g.bagUsed}/${g.bagCap} · ¥${valueOf(g.bag)}`); text('killInfo', g.status);
     show('prompt', !!prompt && !g.panelOpen); text('prompt', prompt);
     show('extract', g.extractT > 0); $('extractBar').style.width = `${g.extractK * 100}%`;
     $('cross').style.setProperty('--gap', `${(g.crossGap).toFixed(1)}px`); show('cross', !g.panelOpen);

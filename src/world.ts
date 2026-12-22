@@ -24,6 +24,8 @@ export class World {
   readonly nav = new Nav(HALF);
   readonly loot: LootSpot[] = [];
   readonly spawns: P2[] = [{ x: -45, z: 0 }, { x: 45, z: 2 }, { x: -8, z: 45 }, { x: 8, z: -45 }];
+  /** 联机出生点：前四个彼此最远，人多时再启用后面的 */
+  readonly pvpSpawns: P2[] = [{ x: -45, z: 0 }, { x: 45, z: 2 }, { x: -8, z: 45 }, { x: 8, z: -45 }, { x: 24, z: 45 }, { x: -24, z: -45 }];
   readonly extracts: P2[] = [{ x: -44, z: -44 }, { x: 44, z: -44 }, { x: -44, z: 44 }, { x: 44, z: 44 }];
   readonly enemyZones: { p: P2; kinds: string[] }[] = [
     { p: { x: 0, z: 0 }, kinds: ['heavy', 'guard', 'guard'] },
@@ -34,39 +36,43 @@ export class World {
   private solid: THREE.BufferGeometry[] = [];
   private glow: THREE.BufferGeometry[] = [];
 
-  constructor(readonly scene: THREE.Scene) {
-    this.lights();
+  /** scene 传 null 时只建碰撞和寻路，供服务器使用 */
+  constructor(readonly scene: THREE.Scene | null) {
     this.layout();
+    if (scene) { this.lights(scene); this.build(scene); }
+    this.physics.step();
+  }
+  private build(scene: THREE.Scene) {
     const mat = new THREE.MeshStandardMaterial({ map: panelTexture(), vertexColors: true, roughness: 0.82, metalness: 0.05 });
     const mesh = new THREE.Mesh(mergeGeometries(this.solid), mat);
     mesh.castShadow = mesh.receiveShadow = true;
     scene.add(mesh, new THREE.Mesh(mergeGeometries(this.glow), new THREE.MeshBasicMaterial({ vertexColors: true })));
-    this.physics.step();
   }
 
-  private lights() {
-    this.scene.background = new THREE.Color(0x9fd0ee);
-    this.scene.fog = new THREE.Fog(0x9fd0ee, 55, 150);
-    this.scene.add(new THREE.HemisphereLight(0xd6efff, 0x8a7a66, 1.7));
+  private lights(scene: THREE.Scene) {
+    scene.background = new THREE.Color(0x9fd0ee);
+    scene.fog = new THREE.Fog(0x9fd0ee, 55, 150);
+    scene.add(new THREE.HemisphereLight(0xd6efff, 0x8a7a66, 1.7));
     const sun = new THREE.DirectionalLight(0xfff0d0, 2.8);
     sun.position.set(38, 60, 24); sun.castShadow = true;
     sun.shadow.mapSize.set(4096, 4096); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05;
     Object.assign(sun.shadow.camera, { left: -72, right: 72, top: 72, bottom: -72, near: 1, far: 160 });
-    this.scene.add(sun);
+    scene.add(sun);
   }
 
   /** y 是底面高度 */
   private box(x: number, y: number, z: number, w: number, h: number, d: number, color: number, rotX = 0, collide = true) {
-    const g = new THREE.BoxGeometry(w, h, d), uv = g.attributes.uv;
-    const dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
-    for (let i = 0; i < uv.count; i++) { const [a, b] = dims[i >> 2]; uv.setXY(i, (uv.getX(i) * a) / 3, (uv.getY(i) * b) / 3); }
-    this.paint(g, color);
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), rotX), cy = y + h / 2;
-    g.applyQuaternion(q).translate(x, cy, z);
-    this.solid.push(g);
+    if (this.scene) this.solid.push(this.panel(w, h, d, color).applyQuaternion(q).translate(x, cy, z));
     if (!collide) return;
     this.physics.createCollider(RAPIER.ColliderDesc.cuboid(w / 2, h / 2, d / 2).setTranslation(x, cy, z).setRotation(q));
     if (!rotX && y < 1.6 && y + h > 0.3) this.nav.block(x - w / 2, z - d / 2, x + w / 2, z + d / 2);
+  }
+  private panel(w: number, h: number, d: number, color: number) {
+    const g = new THREE.BoxGeometry(w, h, d), uv = g.attributes.uv;
+    const dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
+    for (let i = 0; i < uv.count; i++) { const [a, b] = dims[i >> 2]; uv.setXY(i, (uv.getX(i) * a) / 3, (uv.getY(i) * b) / 3); }
+    this.paint(g, color); return g;
   }
   private paint(g: THREE.BufferGeometry, color: number) {
     const c = new THREE.Color(color), n = g.attributes.position.count, a = new Float32Array(n * 3);
@@ -74,6 +80,7 @@ export class World {
     g.setAttribute('color', new THREE.BufferAttribute(a, 3));
   }
   private strip(x: number, y: number, z: number, w: number, h: number, d: number, color: number) {
+    if (!this.scene) return;
     const g = new THREE.BoxGeometry(w, h, d); this.paint(g, color); g.translate(x, y, z); this.glow.push(g);
   }
 
@@ -94,6 +101,7 @@ export class World {
     ['n', 's', 'e', 'w'].forEach(wall);
     this.box(x, H, z, w + 0.4, 0.3, d + 0.4, 0x5d6b78);
     this.strip(x, H - 0.05, z, w * 0.6, 0.08, 0.3, 0xffffff);
+    if (!this.scene) return;
     const lamp = new THREE.PointLight(0xfff2dc, 40, 22, 1.8); lamp.position.set(x, 3.6, z); this.scene.add(lamp);
   }
 

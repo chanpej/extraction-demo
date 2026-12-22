@@ -50,3 +50,9 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:5px 16px}dt{color:#7fe9ff}dd{
 .aug{width:230px;min-height:270px;display:flex;flex-direction:column;align-items:center;gap:10px;padding:18px;background:#172230;border:2px solid var(--t);border-radius:12px;box-shadow:0 0 18px color-mix(in srgb,var(--t) 35%,transparent)}
 .aug:hover:not(:disabled){background:#24344a}.aug em{font-style:normal;color:var(--t);font-size:13px;font-weight:700}.aug .big{font-size:46px;line-height:1.2}.aug b{font-size:20px}.aug kbd{margin-top:auto;font:inherit;font-weight:700;color:var(--t)}
 .build{width:min(560px,92vw);max-height:200px}.build .item{border-left-color:var(--t);grid-template-columns:34px 100px 1fr}#choose{background:#0e1720d0}
+.online #skUlt,.online #augRow,.online .lv{display:none}
+.row{display:flex;gap:14px;flex-wrap:wrap;justify-content:center}.alt{background:#2f7fd0;border-color:#7fc0ff}.alt:hover:not(:disabled){background:#4394e6}
+.card{width:min(400px,92vw);background:#141e28e8;border:1px solid #ffffff24;border-radius:10px;padding:20px;display:flex;flex-direction:column;gap:12px;text-align:left}
+.card label{display:flex;flex-direction:column;gap:4px;color:#a9b8c6;font-size:13px}.card input{font:inherit;font-size:16px;color:#fff;background:#0c141c;border:1px solid #ffffff38;border-radius:6px;padding:9px 12px}.card input:focus{outline:2px solid #7fe9ff}
+#code{text-transform:uppercase}#code::placeholder{text-transform:none}#roomCode{font-size:26px;letter-spacing:4px;color:#ffcf6b;user-select:text}#netMsg{min-height:22px;color:#ffcf6b;user-select:text}
+#members{list-style:none;padding:0;display:flex;flex-direction:column;gap:6px}#members i,#lastGame i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:8px}#lastGame{font-size:13px;color:#c9d6e2}

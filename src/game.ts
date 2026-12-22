@@ -4,6 +4,7 @@ import { AUGMENTS, augment, offer, xpNeed, type AugId } from './augments';
 import { initAudio, sfx } from './audio';
 import { Effects } from './effects';
 import { Enemy, type EnemyCtx } from './enemy';
+import { TIER, TIER_COLOR, aimedBox, boxMesh } from './lootbox';
 import type { P2 } from './nav';
 import { EYE, Player } from './player';
 import { persist, save, valueOf } from './save';
@@ -14,8 +15,7 @@ import { World } from './world';
 interface LootBox { name: string; tier: number; xp: number; items: string[]; revealed: number; t: number; pos: THREE.Vector3; mesh: THREE.Group; light: THREE.MeshBasicMaterial }
 interface Shot { pos: THREE.Vector3; dir: THREE.Vector3; def: EnemyDef; mesh: THREE.Mesh; life: number }
 interface Nade { pos: THREE.Vector3; vel: THREE.Vector3; mesh: THREE.Mesh; life: number }
-type Mode = 'menu' | 'play' | 'pause' | 'choose' | 'result';
-const TIER = ['物资箱', '高级物资箱', '核心保险箱'], TIER_COLOR = [0x8fd3ff, 0xc77dff, 0xffb020];
+type Mode = 'menu' | 'play' | 'pause' | 'choose' | 'result' | 'online';
 const SHOT_GEO = new THREE.SphereGeometry(0.09, 8, 6), SHOT_MAT = new THREE.MeshBasicMaterial({ color: 0xff6a3a }), NADE_MAT = new THREE.MeshBasicMaterial({ color: 0x55e6ff });
 
 export class Game {
@@ -24,7 +24,7 @@ export class Game {
   readonly camera = new THREE.PerspectiveCamera(80, 1, 0.05, 300);
   readonly world = new World(this.scene);
   readonly player = new Player(this.world);
-  private view = new ViewModel(); private fx = new Effects(this.scene); readonly ui = new UI(this);
+  readonly view = new ViewModel(); readonly fx = new Effects(this.scene); readonly ui = new UI(this);
   mode: Mode = 'menu';
   enemies: Enemy[] = []; boxes: LootBox[] = []; private shots: Shot[] = []; private nades: Nade[] = [];
   bag: string[] = []; bagCap: number = PLAYER.bag; kills = 0; timeLeft = 0;
@@ -49,6 +49,12 @@ export class Game {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); this.renderer.setSize(w, h, false);
     for (const c of [this.camera, this.view.camera]) { c.aspect = w / h; c.updateProjectionMatrix(); }
   }
+  readonly online = false;
+  get status() { return `击杀 ${this.kills} · 剩余敌人 ${this.enemies.length}`; }
+  quit() { this.finish(false, '放弃行动'); }
+  leaveResult() { this.toMenu(); }
+  /** 联机会话借用渲染器、地图和玩家时调用 */
+  enterOnline() { this.clearRaid(); this.mode = 'online'; }
   get weapon() { return this.ammo[this.wi]; }
   get bagUsed() { return this.bag.reduce((s, i) => s + ITEMS[i].size, 0); }
   get extractK() { return this.extractT / this.extractHold; }
@@ -121,7 +127,7 @@ export class Game {
   private axes(): [number, number] { const k = (c: string) => +this.keys.has(c); return [k('KeyD') - k('KeyA'), k('KeyW') - k('KeyS')]; }
 
   // ---------- 局内流程 ----------
-  toMenu() { this.clearRaid(); this.mode = 'menu'; this.ui.screen('menu'); this.ui.menu(); }
+  toMenu() { this.clearRaid(); this.mode = 'menu'; this.ui.bind(this); this.ui.screen('menu'); this.ui.menu(); }
   sellAll() { save.money += valueOf(save.stash); save.stash = []; persist(); sfx.pick(); this.ui.menu(); }
   pause() { this.mode = 'pause'; this.release(); this.ui.pause(true); if (this.locked) document.exitPointerLock(); }
   resume() { this.mode = 'play'; this.ui.pause(false); this.lock(); }
@@ -200,7 +206,7 @@ export class Game {
     }
   }
   private spawnEnemy(kind: string, p: P2, home: P2) { const e = new Enemy(kind, p, home, this.scene, 1 + this.threat * THREAT.hp); this.enemies.push(e); return e; }
-  private beacon(p: P2) {
+  beacon(p: P2) {
     const g = new THREE.Group(), r = RAID.extractRadius;
     const mat = new THREE.MeshBasicMaterial({ color: 0x4dffa6, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
     const col = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 26, 40, 1, true), mat); col.position.y = 13;
@@ -208,10 +214,7 @@ export class Game {
     g.add(col, ring); g.position.set(p.x, 0, p.z); this.scene.add(g); return g;
   }
   private addBox(name: string, items: string[], pos: THREE.Vector3, tier: number, small: boolean, xp = 0) {
-    const mesh = new THREE.Group(), light = new THREE.MeshBasicMaterial({ color: TIER_COLOR[tier] }), body = new THREE.MeshStandardMaterial({ color: small ? 0x3a424c : 0x4b5a68, roughness: 0.5, metalness: 0.4 });
-    const [w, h, d] = small ? [0.6, 0.35, 0.4] : [1.2, 0.8, 0.8];
-    const a = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), body), b = new THREE.Mesh(new THREE.BoxGeometry(w + 0.03, 0.08, d + 0.03), light);
-    a.position.y = h / 2; b.position.y = h * 0.68; a.castShadow = !small; mesh.add(a, b); mesh.position.copy(pos); this.scene.add(mesh);
+    const { mesh, light, h } = boxMesh(tier, small); mesh.position.copy(pos); this.scene.add(mesh);
     this.boxes.push({ name, tier, xp, items, revealed: 0, t: 0, pos: pos.clone().setY(pos.y + h / 2), mesh, light });
   }
   private clearRaid() {
@@ -229,15 +232,7 @@ export class Game {
   }
 
   // ---------- 背包与搜刮 ----------
-  private nearBox() {
-    const e = this.player.eye(), f = this.player.forward(); let best: LootBox | null = null, bs = 0.45;
-    for (const b of this.boxes) {
-      if (!b.items.length) continue;
-      const d = b.pos.clone().sub(e), len = d.length(); if (len > 2.9) continue;
-      const s = d.dot(f) / len; if (s > bs) { bs = s; best = b; }
-    }
-    return best;
-  }
+  private nearBox() { return aimedBox(this.player, this.boxes.filter(b => b.items.length)); }
   private interact() { const b = this.nearBox(); if (b) this.openPanel(b); }
   openPanel(b: LootBox | null) {
     if (b && b.xp > 0) { if (this.augs.has('nose')) b.items.push(rollLoot(b.tier)[0]); this.gainXp(b.xp); b.xp = 0; }
@@ -333,7 +328,7 @@ export class Game {
 
   // ---------- 主循环 ----------
   update(dt: number) {
-    if (this.mode === 'menu') { this.menuT += dt * 0.06; this.camera.position.set(Math.sin(this.menuT) * 46, 24, Math.cos(this.menuT) * 46); this.camera.lookAt(0, 2, 0); this.setFov(60); return; }
+    if (this.mode === 'menu') { this.orbit(dt); return; }
     if (this.mode !== 'play') return;
     const p = this.player, d = WEAPONS[this.wi], [mx, mz] = this.panelOpen ? [0, 0] : this.axes();
     const aim = this.aiming && !this.panelOpen && this.reloadT <= 0;
@@ -362,7 +357,8 @@ export class Game {
     this.extracts.forEach((x, i) => this.ui.marker(i, new THREE.Vector3(x.p.x, 3, x.p.z), this.camera, `${x.name} ${Math.round(Math.hypot(x.p.x - p.pos.x, x.p.z - p.pos.z))}m`));
     const b = this.nearBox(); this.ui.update(dt, b ? `[F] 搜索 ${b.name}` : '');
   }
-  private setFov(f: number) { if (Math.abs(this.camera.fov - f) > 0.01) { this.camera.fov = f; this.camera.updateProjectionMatrix(); } }
+  orbit(dt: number) { this.menuT += dt * 0.06; this.camera.position.set(Math.sin(this.menuT) * 46, 24, Math.cos(this.menuT) * 46); this.camera.lookAt(0, 2, 0); this.setFov(60); }
+  setFov(f: number) { if (Math.abs(this.camera.fov - f) > 0.01) { this.camera.fov = f; this.camera.updateProjectionMatrix(); } }
   private updateShots(dt: number) {
     const p = this.player, a = new THREE.Vector3(), b = new THREE.Vector3(), seg = new THREE.Line3(), hit = new THREE.Vector3();
     const keep: Shot[] = [];
@@ -397,8 +393,8 @@ export class Game {
     }
     if (this.extractT >= this.extractHold) this.finish(true, `从${at.name} 安全撤离`);
   }
-  render() {
+  render(gun = false) {
     const r = this.renderer; r.clear(); r.render(this.scene, this.camera);
-    if (this.mode === 'play' || this.mode === 'pause' || this.mode === 'choose') { r.clearDepth(); r.render(this.view.scene, this.view.camera); }
+    if (gun || this.mode === 'play' || this.mode === 'pause' || this.mode === 'choose') { r.clearDepth(); r.render(this.view.scene, this.view.camera); }
   }
 }

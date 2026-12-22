@@ -6,6 +6,9 @@ import type { World } from './world';
 const HALF_H = 0.5, RADIUS = 0.4, CENTER = HALF_H + RADIUS;
 export const EYE = 1.62;
 
+/** 联机校正所需的移动状态 */
+export interface MoveState { p: number[]; v: number[]; g: boolean; t: number; n: number; c: number; d: number[]; e: number }
+
 export class Player {
   readonly pos = new THREE.Vector3();
   readonly vel = new THREE.Vector3();
@@ -40,6 +43,12 @@ export class Player {
     this.body.setTranslation({ x, y: y + CENTER, z }, true);
     this.world.physics.step();
   }
+  snap(): MoveState { return { p: this.pos.toArray(), v: this.vel.toArray(), g: this.grounded, t: this.dashT, n: this.dashes, c: this.dashCd, d: this.dashDir.toArray(), e: this.grenadeCd }; }
+  restore(s: MoveState) {
+    this.vel.fromArray(s.v); this.grounded = s.g; this.dashT = s.t; this.dashes = s.n; this.dashCd = s.c; this.dashDir.fromArray(s.d); this.grenadeCd = s.e;
+    this.teleport(s.p[0], s.p[1], s.p[2]);
+  }
+  dispose() { this.world.physics.removeCharacterController(this.kcc); this.world.physics.removeRigidBody(this.body); }
   eye(out = new THREE.Vector3()) { return out.copy(this.pos).setY(this.pos.y + EYE); }
   forward(out = new THREE.Vector3()) {
     const c = Math.cos(this.pitch);

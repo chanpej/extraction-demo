@@ -28,7 +28,7 @@
   <footer><span id="bagTip"></span><button id="closeBag">关闭</button></footer>
 </div>
 
-<div id="pause" class="screen hidden"><h2>已暂停</h2><div id="pauseBuild" class="items build"></div><button id="resume" class="main">继续</button><button id="quit">放弃行动（丢失背包物资）</button></div>
+<div id="pause" class="screen hidden"><h2 id="pauseTitle">已暂停</h2><div id="pauseBuild" class="items build"></div><button id="resume" class="main">继续</button><button id="quit">放弃行动（丢失背包物资）</button></div>
 
 <div id="choose" class="screen hidden"><h2>选择海克斯</h2><div id="cards"></div><button id="reroll"></button><p class="dim">游戏已暂停 · 按 1 / 2 / 3 或点击选择</p></div>
 
@@ -39,7 +39,14 @@
     <section><h3>出击准备 <span id="money"></span></h3><div id="shop"></div><p class="dim">购买的装备只在这一局有效。</p></section>
     <section><h3>操作</h3><dl><dt>WASD / 空格</dt><dd>移动 / 跳跃</dd><dt>左键 / 右键</dt><dd>射击 / 瞄准</dd><dt>1 2 / 滚轮</dt><dd>切换武器</dd><dt>R / F / Tab</dt><dd>换弹 / 搜索 / 背包</dd><dt>Shift / E</dt><dd>冲刺 / 榴弹</dd><dt>C</dt><dd>升级后选择海克斯</dd><dt>Q / H</dt><dd>过载大招 / 医疗包</dd></dl></section>
   </div>
-  <button id="start" class="main"></button>
+  <div class="row"><button id="start" class="main"></button><button id="goOnline" class="main alt">联机对战</button></div>
+</div>
+
+<div id="online" class="screen hidden">
+  <h1>联机对战</h1><p id="netMsg" role="status"></p>
+  <form id="joinBox" class="card"><label>昵称<input id="nick" maxlength="12" autocomplete="off"></label><label>房间号<input id="code" maxlength="4" autocomplete="off" placeholder="留空则新建房间"></label><button class="main" id="join">进入</button></form>
+  <div id="lobby" class="card hidden"><p>房间号 <b id="roomCode"></b></p><ul id="members"></ul><div id="lastGame"></div><button id="copyLink">复制邀请链接</button><button id="startMatch" class="main">开始对局</button></div>
+  <button id="leaveOnline">返回主菜单</button>
 </div>
 
 <div id="result" class="screen hidden"><h1 id="resTitle"></h1><p id="resReason"></p><p id="resStats"></p><div id="resItems" class="items"></div><div id="resBuild" class="items build"></div><button id="again" class="main">返回基地</button></div>

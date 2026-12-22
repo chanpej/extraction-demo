@@ -59,6 +59,9 @@ export const RAID = { time: 8 * 60, extractHold: 10, extractRadius: 3.6 };
 /** 威胁等级：每隔 step 秒升一级，敌人更强、来一波追兵、掉落更好 */
 export const THREAT = { step: 75, max: 5, hp: 0.18, damage: 0.12, maxAlive: 18 };
 
+/** 联机：time 秒；interp/rewind 毫秒 */
+export const PVP = { maxPlayers: 6, time: 7 * 60, countdown: 3, interp: 100, rewind: 400 };
+
 export const SHOP = [
   { id: 'armor', name: '复合护甲', desc: `开局 +${PLAYER.armor} 护甲`, price: 400 },
   { id: 'bag', name: '远征背包', desc: `${PLAYER.bag} → ${PLAYER.bigBag} 格`, price: 500 },

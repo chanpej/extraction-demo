@@ -28,6 +28,7 @@ export const sfx = {
   rifle: () => { hiss(3200, 0.12, 0.5); tone(420, 90, 0.09, 0.22, 'sawtooth'); },
   shotgun: () => { hiss(1800, 0.32, 1); tone(180, 40, 0.22, 0.5, 'sawtooth'); },
   enemy: (d: number) => { const v = Math.max(0.04, 0.35 - d * 0.009); hiss(1500, 0.1, v); tone(260, 120, 0.08, v * 0.5); },
+  step: (d: number) => { if (d < 22) hiss(500, 0.07, 0.4 * (1 - d / 22)); },
   hit: () => tone(1500, 1100, 0.05, 0.16, 'triangle'),
   head: () => { tone(2200, 1500, 0.09, 0.28, 'triangle'); },
   kill: () => { tone(660, 660, 0.09, 0.2, 'triangle'); setTimeout(() => tone(990, 990, 0.16, 0.22, 'triangle'), 80); },
