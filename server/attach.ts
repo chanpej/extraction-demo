@@ -37,9 +37,10 @@ export async function attachGameServer(http: Server, o: { db: string; exclusive?
     ws.on('close', () => { clearInterval(beat); clearInterval(refill); if (!s || s.ws !== ws) return; s.ws = null; const r = s.room; if (r) { if (!r.drop(s.member)) s.room = null; sweep(r); } forget(s); });
     const enter = (r: Room | null, start = false) => { if (!s) return; if (!r) { fail('服务器房间已满，请稍后再试'); return; } leave(s); s.member.score = null; if (!r.join(s.member)) { fail('房间人数已满'); return; } s.room = r; if (start) r.start(); };
 
-    ws.on('message', raw => {
+    ws.on('message', raw => { try { handle(String(raw)); } catch (e) { console.error('处理消息出错', e); } }); // 单个客户端的坏消息不能拖垮整个服务器
+    const handle = (raw: string) => {
       if (--budget < 0) { ws.close(1008, 'rate'); return; }
-      let m: C2S; try { m = JSON.parse(String(raw)); } catch { return; } if (!m || typeof m !== 'object') return;
+      let m: C2S; try { m = JSON.parse(raw); } catch { return; } if (!m || typeof m !== 'object') return;
       if (m.t === 'ping') { send({ t: 'pong', c: m.c }); return; }
       if (m.t === 'hello') {
         if (s || typeof m.token !== 'string' || !/^[0-9a-f]{32}$/.test(m.token)) return;
@@ -59,7 +60,7 @@ export async function attachGameServer(http: Server, o: { db: string; exclusive?
         case 'leave': leave(s); return;
         default: s.room?.handle(s.member, m);
       }
-    });
+    };
   }
 
   let last = performance.now(), acc = 0;

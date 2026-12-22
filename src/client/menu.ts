@@ -30,9 +30,10 @@ export class Menu {
     const l = p.load, s = (id: string | null, slot: string, name: string, i = 0) => `<div class="slot"><label>${name}</label>${id ? cell(id, isFree(id) ? 'disabled' : `data-act="unequip" data-slot="${slot}" data-i="${i}"`) : `<div class="cell none"><small>空</small></div>`}</div>`;
     return `<div class="load">${s(l.w[0], 'w0', '主武器')}${s(l.w[1], 'w1', '副武器')}${s(l.armor, 'armor', '护甲')}${s(l.pack, 'pack', '背包')}${Array.from({ length: BRING_MAX }, (_, i) => s(l.bag[i] ?? null, 'bag', `补给 ${i + 1}`, i)).join('')}</div>`;
   }
+  private agents(p: Profile) { return `<section><h3>选择特工</h3><div class="agents">${AGENT_IDS.map(id => { const a = AGENTS[id]; return `<button class="agent ${p.agent === id ? 'on' : ''}" style="--c:${css(a.color)}" data-act="agent" data-i="${id}"><span>${a.ultIcon}</span><b>${a.name}</b><small>${a.role}</small></button>`; }).join('')}</div></section>`; }
   private play(p: Profile) {
     const v = valueOf([...p.load.w, ...(p.load.armor ? [p.load.armor] : []), ...(p.load.pack ? [p.load.pack] : []), ...p.load.bag]);
-    return `<section><h3>选择特工</h3><div class="agents">${AGENT_IDS.map(id => { const a = AGENTS[id]; return `<button class="agent ${p.agent === id ? 'on' : ''}" style="--c:${css(a.color)}" data-act="agent" data-i="${id}"><span>${a.ultIcon}</span><b>${a.name}</b><small>${a.role}</small></button>`; }).join('')}</div></section>
+    return `${this.agents(p)}
       <section><h3>本次携带 <small>${v ? `价值 ¥${v}，阵亡会全部丢失` : '标配免费，放心去闯'}</small></h3>${this.loadout(p)}<div class="row">${btn('tab', '去仓库换装', '', 'data-i="stash"')}${btn('tab', '去商店', '', 'data-i="shop"')}</div></section>
       <section class="rec"><div><b>${p.raids}</b>行动</div><div><b>${p.raids ? Math.round((p.wins / p.raids) * 100) : 0}%</b>撤离率</div><div><b>${p.kills}</b>击倒特工</div><div><b>¥${p.best.toLocaleString()}</b>单局最高</div></section>`;
   }
@@ -58,7 +59,7 @@ export class Menu {
   private lobbyHtml() {
     const l = this.lobby, r = this.room!; if (!l) return ''; const me = l.members.find(m => m.you), host = !!me?.host, state = { lobby: '准备中', alive: '行动中', dead: '已阵亡', out: '已撤离' };
     const opts = r.kind !== 'private' ? '' : `<h3>规则 ${host ? '' : '<small>由房主设置</small>'}</h3><div class="opts"><span>模式</span><div class="seg">${(Object.keys(MODE_NAME) as Mode[]).map(m => btn('mode', MODE_NAME[m], l.opts.mode === m ? 'on' : '', `data-i="${m}" ${host ? '' : 'disabled'}`)).join('')}</div><span>AI 特工</span><div class="seg">${[0, 2, 4, 5, 7].map(n => btn('bots', String(n), l.opts.bots === n ? 'on' : '', `data-i="${n}" ${host ? '' : 'disabled'}`)).join('')}</div><span>AI 难度</span><div class="seg">${DIFF_NAME.map((n, i) => btn('rdiff', n, l.opts.diff === i ? 'on' : '', `data-i="${i}" ${host ? '' : 'disabled'}`)).join('')}</div></div>`;
-    return `<section><h3>${r.kind === 'quick' ? '快速匹配' : '私人房间'} <span class="code">${r.code}</span>${btn('copy', '复制邀请链接')}</h3><ul class="members">${l.members.map(m => `<li style="--c:${css(AGENTS[m.agent].color)}"><b>${esc(m.name)}${m.you ? '（你）' : ''}</b><span>${AGENTS[m.agent].name} · Lv ${m.level}</span><i>${m.host ? '房主 · ' : ''}${state[m.state]}</i></li>`).join('')}</ul>${opts}</section>
+    return `<section><h3>${r.kind === 'quick' ? '快速匹配' : '私人房间'} <span class="code">${r.code}</span>${btn('copy', '复制邀请链接')}</h3><ul class="members">${l.members.map(m => `<li style="--c:${css(AGENTS[m.agent].color)}"><b>${esc(m.name)}${m.you ? '（你）' : ''}</b><span>${AGENTS[m.agent].name} · Lv ${m.level}</span><i>${m.host ? '房主 · ' : ''}${state[m.state]}</i></li>`).join('')}</ul>${opts}</section>${l.playing ? '' : this.agents(this.p!)}
       ${l.last.length ? `<section class="fill"><h3>上一局</h3>${board(l.last)}</section>` : ''}<section class="row">${l.playing ? '<p>对局进行中，结束后可以开始下一局</p>' : l.auto > 0 ? `<p class="auto">${l.auto} 秒后自动开始，空位由 AI 特工补上</p>` : ''}${!l.playing && host ? btn('start', l.auto > 0 ? '立即开始' : '开始行动', 'main') : ''}${!l.playing && !host && !l.auto ? '<p>等待房主开始…</p>' : ''}${btn('leave', '离开房间')}</section>`;
   }
   result(m: Extract<S2C, { t: 'over' }>, solo: boolean, canWatch: boolean) {

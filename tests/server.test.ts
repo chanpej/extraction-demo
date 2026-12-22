@@ -1,0 +1,32 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { WebSocket } from 'ws';
+import { attachGameServer } from '../server/attach';
+import { Store } from '../server/store';
+import { applyOp, beginRaid, endRaid, newProfile, sanitize } from '../src/sim/profile';
+import type { C2S, S2C } from '../src/sim/protocol';
+
+const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
+describe('存档规则', () => {
+  it('买卖、装备、卸下守恒', () => { const p = newProfile(); expect(applyOp(p, { k: 'buy', id: 'armor1' })).toBeNull(); expect(p.money).toBe(480); expect(applyOp(p, { k: 'buy', id: 'hex' })).toBeTruthy(); expect(applyOp(p, { k: 'buy', id: 'rail2' })).toBe('资金不足'); applyOp(p, { k: 'equip', i: p.stash.indexOf('armor1') }); expect(p.load.armor).toBe('armor1'); applyOp(p, { k: 'equip', i: p.stash.indexOf('smg0') }); expect(p.load.w[0]).toBe('smg0'); expect(p.stash).not.toContain('rifle0'); applyOp(p, { k: 'unequip', slot: 'w0' }); expect(p.load.w[0]).toBe('rifle0'); expect(p.stash).toContain('smg0'); });
+  it('非法操作不改动存档', () => { const p = newProfile(), s = JSON.stringify(p); for (const op of [null, {}, { k: 'sell', i: -1 }, { k: 'sell', i: 1.5 }, { k: 'sell', i: '0' }, { k: 'equip', i: 99 }, { k: 'agent', id: 'toString' }, { k: 'buy', id: '__proto__' }, { k: 'talent', id: 'hp' }, { k: 'unequip', slot: 'x' }]) expect(applyOp(p, op as never), JSON.stringify(op)).toBeTruthy(); expect(JSON.stringify(p)).toBe(s); });
+  it('阵亡失去携带物，撤离保留', () => { const p = newProfile(); applyOp(p, { k: 'equip', i: p.stash.indexOf('smg0') }); const l = beginRaid(p); expect(l.w[0]).toBe('smg0'); expect(p.escrow).not.toBeNull(); endRaid(p, { win: false, kills: 1, mechs: 2, gear: { w: l.w, armor: null, pack: null }, bag: ['gold'], time: 100 }); expect(p.load.w[0]).toBe('rifle0'); expect(p.stash).not.toContain('gold'); expect(p.escrow).toBeNull(); expect(p.xp).toBeGreaterThan(0); });
+  it('损坏或被篡改的存档会被清洗', () => { const p = sanitize({ money: 'x', stash: ['gold', 'nope', 5], load: { w: ['gold', 'smg1'], armor: 'smg1', bag: 'x' }, level: -3, talents: { hp: 99 }, agent: 'constructor', name: '<b>\u0000x' }); expect(p).toMatchObject({ money: 800, stash: ['gold'], level: 1, agent: 'gale', talents: {}, name: '<b>x' }); expect(p.load).toEqual({ w: ['rifle0', 'smg1'], armor: null, pack: null, bag: [] }); });
+  it('数据库持久化；异常中断后退还装备；令牌不落明文', () => { const dir = mkdtempSync(join(tmpdir(), 'hex-')), f = join(dir, 'a.db'), k = Store.key('a'.repeat(32)); expect(k).not.toContain('aaaa'); let s = new Store(f); const p = s.load(k); p.money = 5; applyOp(p, { k: 'equip', i: p.stash.indexOf('smg0') }); beginRaid(p); s.save(k, p); s.close(); s = new Store(f); const q = s.load(k); expect(q.money).toBe(5); expect(q.stash).toContain('smg0'); expect(q.escrow).toBeNull(); s.close(); rmSync(dir, { recursive: true }); });
+});
+
+describe('真实连接', () => {
+  let http: Server, url: string, srv: Awaited<ReturnType<typeof attachGameServer>>;
+  class C { ws: WebSocket; log: S2C[] = []; code = 0; constructor(token: string) { this.ws = new WebSocket(url); this.ws.on('open', () => this.tx({ t: 'hello', token })); this.ws.on('message', m => this.log.push(JSON.parse(String(m)))); this.ws.on('close', c => { this.code = c; }); } tx(m: C2S | string) { this.ws.send(typeof m === 'string' ? m : JSON.stringify(m)); } got<T extends S2C['t']>(t: T) { return this.log.filter((x): x is Extract<S2C, { t: T }> => x.t === t); } async until(t: S2C['t'], ms = 6000) { const e = Date.now() + ms; while (!this.got(t).length) { if (Date.now() > e) throw new Error(`等不到 ${t}`); await wait(10); } } }
+  const tok = (c: string) => c.repeat(32);
+  beforeAll(async () => { http = createServer(); srv = await attachGameServer(http, { db: ':memory:', exclusive: true }); await new Promise<void>(r => http.listen(0, '127.0.0.1', r)); url = `ws://127.0.0.1:${(http.address() as AddressInfo).port}/ws`; });
+  afterAll(() => { http.closeAllConnections(); http.close(); });
+  it('单人行动、断线重连、离开', async () => { const a = new C(tok('1')); await a.until('profile'); a.tx({ t: 'solo', diff: 0 }); await a.until('s'); expect(a.got('start')[0].agents.length).toBe(6); a.ws.terminate(); await wait(100); const b = new C(tok('1')); await b.until('s'); expect(b.got('start')[0].id).toBe(a.got('start')[0].id); b.tx({ t: 'op', op: { k: 'buy', id: 'medkit' } }); await b.until('error'); b.tx({ t: 'leave' }); await b.until('left'); await wait(50); expect([...srv.rooms.values()].filter(r => r.kind === 'solo')).toHaveLength(0); expect(b.got('profile').at(-1)!.p.raids).toBe(1); b.ws.close(); }, 15000);
+  it('私人房间：加入、非房主不能开局、规则设置', async () => { const a = new C(tok('2')), b = new C(tok('3')); await a.until('profile'); await b.until('profile'); a.tx({ t: 'create' }); await a.until('joined'); const code = a.got('joined')[0].code; b.tx('garbage'); b.tx('null'); b.tx({ t: 'join', code: 'ZZZZ' }); await b.until('error'); b.tx({ t: 'join', code: code.toLowerCase() }); await b.until('joined'); b.tx({ t: 'start' }); a.tx({ t: 'opts', o: { mode: 'coop', bots: 99, diff: -4 } }); await wait(80); expect(b.got('start')).toHaveLength(0); expect(b.got('lobby').at(-1)!.opts).toEqual({ mode: 'coop', bots: 7, diff: 0 }); a.tx({ t: 'start' }); await b.until('start'); expect(b.got('start')[0].agents.filter(x => !x.bot)).toHaveLength(2); a.ws.close(); b.ws.close(); }, 15000);
+  it('快速匹配把两人放进同一房间', async () => { const a = new C(tok('4')), b = new C(tok('5')); await a.until('profile'); await b.until('profile'); a.tx({ t: 'quick' }); await a.until('joined'); b.tx({ t: 'quick' }); await b.until('joined'); expect(a.got('joined')[0].code).toBe(b.got('joined')[0].code); expect(b.got('lobby').at(-1)!.auto).toBeGreaterThan(0); a.ws.close(); b.ws.close(); });
+  it('同一账号在别处登录会踢掉旧窗口；刷屏断开；伪造令牌无效', async () => { const a = new C(tok('6')); await a.until('profile'); const b = new C(tok('6')); await b.until('profile'); await wait(50); expect(a.code).toBe(4001); for (let i = 0; i < 700; i++) b.tx({ t: 'ping', c: i }); await wait(200); expect(b.code).toBe(1008); const c = new C('../../etc'); await wait(150); expect(c.got('profile')).toHaveLength(0); c.ws.close(); });
+});

@@ -70,7 +70,7 @@ export class Room {
     const place = (t: number) => { let s = spot.get(t); if (s === undefined) { s = used++; spot.set(t, s); } const p = w.spawns[order[(k + s * step) % order.length]]; return w.nav.randomNear(p.x, p.z, 0, 2.5) ?? p; };
     this.agents.forEach(a => a.f.dispose()); this.agents = [];
     this.members.forEach((m, i) => {
-      const load = beginRaid(m.profile); this.onSave(m); const t = team(i, false), p = place(t), f = new Fighter(w, m.profile.agent), a = new Agent(++this.uid, m.profile.name, t, f, m); m.agent = a; m.score = null;
+      const load = beginRaid(m.profile); this.onSave(m); const t = team(i, false), p = place(t), f = new Fighter(w, m.profile.agent), a = new Agent(this.uid++, m.profile.name, t, f, m); m.agent = a; m.score = null;
       this.equip(a, load.w, load.armor, load.pack, load.bag, p); a.phoenix = true; this.agents.push(a);
     });
     this.names = names; for (let i = this.members.length; i < total; i++) { const t = team(i, true); this.addBot(t, place(t)); }
@@ -80,7 +80,7 @@ export class Room {
     this.lobby();
   }
   private addBot(team: number, p: { x: number; z: number }) {
-    const f = new Fighter(this.world, AGENT_IDS[Math.floor(Math.random() * AGENT_IDS.length)]), name = this.names.shift() ?? '无名氏', a = new Agent(++this.uid, name, team, f, null), d = this.opts.diff, up = Math.random() < [0.15, 0.4, 0.8][d]; this.names.push(name);
+    const f = new Fighter(this.world, AGENT_IDS[Math.floor(Math.random() * AGENT_IDS.length)]), name = this.names.shift() ?? '无名氏', a = new Agent(this.uid++, name, team, f, null), d = this.opts.diff, up = Math.random() < [0.15, 0.4, 0.8][d]; this.names.push(name);
     const g: [string, string] = up ? [WEAPON_IDS[Math.floor(Math.random() * WEAPON_IDS.length)] + d, FREE_KIT[1]] : [...FREE_KIT]; if (g[0].startsWith('shotgun')) g[1] = 'rifle0';
     this.equip(a, g, d === 0 ? null : d === 1 ? (Math.random() < 0.5 ? 'armor1' : null) : Math.random() < 0.6 ? 'armor2' : 'armor1', null, ['medkit'], p); a.phoenix = true; this.agents.push(a); a.brain = new Brain(this, a, d); this.autoPick(a); return a;
   }
@@ -128,7 +128,7 @@ export class Room {
   private sendAug(a: Agent) { if (a.pending > 0 && !a.choices.length) a.choices = offer(a.augs, a.level); a.send({ t: 'aug', own: [...a.augs], pending: a.pending, choices: a.choices, rerolls: a.rerolls }); }
   private gainXp(a: Agent, n: number) { a.xp += n; let up = false; while (a.xp >= xpNeed(a.level)) { a.xp -= xpNeed(a.level); a.level++; up = true; a.hp = Math.min(a.f.mods.hp, a.hp + 30); if (a.augs.size + a.pending < AUGMENTS.length) a.pending++; } if (up) { if (a.brain) this.autoPick(a); else this.sendAug(a); } }
   private autoPick(a: Agent) { while (a.pending > 0) { a.choices = offer(a.augs, a.level); this.pick(a, Math.floor(Math.random() * a.choices.length)); } }
-  pick(a: Agent, i: number) { const id = a.choices[i]; if (a.pending <= 0 || !id) return; a.pending--; a.choices = []; a.augs.add(augment(id).id); this.rebuild(a); this.sendAug(a); }
+  pick(a: Agent, i: number) { const id = Number.isInteger(i) ? a.choices[i] : undefined; if (a.pending <= 0 || !id) return; a.pending--; a.choices = []; a.augs.add(augment(id).id); this.rebuild(a); this.sendAug(a); }
   private rebuild(a: Agent) {
     const f = a.f, o = f.mods, m = buildMods(f.agent, a.augs, a.member?.profile.talents ?? {}, a.gear); f.mods = m;
     if (m.hp > o.hp) a.hp += m.hp - o.hp; a.hp = Math.min(a.hp, m.hp); if (m.shield > o.shield) a.shield += m.shield - o.shield; a.shield = Math.min(a.shield, m.shield);

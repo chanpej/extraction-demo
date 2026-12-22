@@ -21,10 +21,10 @@ export class Mech {
   alert(p: THREE.Vector3) { if (this.state === 'combat') return; this.state = 'search'; this.last.copy(p); this.path = []; this.repath = this.lostT = this.wait = 0; }
 
   private sense(c: MechCtx) {
-    this.visible = false; let best = Infinity;
+    this.visible = false; let best = Infinity; const boss = this.kind === 'boss';
     for (const q of c.prey) {
       const dx = q.eye.x - this.pos.x, dz = q.eye.z - this.pos.z, dist = Math.hypot(dx, dz);
-      if (dist > (this.state === 'patrol' ? 28 : 44) * q.detect * (this.kind === 'sniper' ? 1.4 : 1) || (q.cloaked && dist > 4)) continue;
+      if (dist > (boss ? 24 : this.state === 'patrol' ? 28 : 44) * q.detect * (this.kind === 'sniper' ? 1.4 : 1) || (q.cloaked && dist > 4)) continue;
       if (this.state === 'patrol' && dist > 5 && (dx * Math.sin(this.yaw) + dz * Math.cos(this.yaw)) / dist < 0.3) continue;
       const score = dist * (q.id === this.target ? 0.7 : 1); if (score >= best || !c.world.sees(this.eye, q.eye)) continue;
       best = score; this.visible = true; this.target = q.id; this.last.copy(q.eye);
@@ -50,7 +50,7 @@ export class Mech {
       return;
     }
     // 首领不离开反应堆附近
-    const leash = boss && Math.hypot(this.last.x - this.home.x, this.last.z - this.home.z) > 19;
+    const leash = boss && Math.hypot(this.last.x - this.home.x, this.last.z - this.home.z) > 15;
     if (this.state === 'search') {
       if (this.repath <= 0) { this.repath = 3; this.path = nav.path(this.pos, leash ? this.home : this.last); }
       this.follow(dt, def.speed * 0.8); if (this.lostT > 12) { this.state = 'patrol'; this.path = []; } return;

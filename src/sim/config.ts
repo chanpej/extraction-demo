@@ -22,7 +22,7 @@ export const MECHS = {
   rusher: { name: '突袭机兵', hp: 75, speed: 5.6, damage: 11, xp: 35, burst: 2, gap: 0.18, cooldown: 1.1, range: 9, bolt: 28, spread: 0.06, scale: 0.88, tier: 0, color: 0xe0b32e },
   sniper: { name: '狙击机兵', hp: 90, speed: 2.8, damage: 42, xp: 55, burst: 1, gap: 1.1, cooldown: 2.8, range: 55, bolt: 110, spread: 0.006, scale: 1.05, tier: 1, color: 0x2f9e8f },
   heavy: { name: '重装机兵', hp: 340, speed: 2.3, damage: 10, xp: 90, burst: 10, gap: 0.09, cooldown: 2.6, range: 28, bolt: 32, spread: 0.055, scale: 1.3, tier: 1, color: 0x7d3fb5 },
-  boss: { name: '守护者', hp: 1900, speed: 2.4, damage: 13, xp: 400, burst: 14, gap: 0.08, cooldown: 2.2, range: 34, bolt: 36, spread: 0.05, scale: 1.9, tier: 3, color: 0xb02a3a },
+  boss: { name: '守护者', hp: 3000, speed: 2.4, damage: 13, xp: 400, burst: 14, gap: 0.08, cooldown: 2.2, range: 34, bolt: 36, spread: 0.05, scale: 1.9, tier: 3, color: 0xb02a3a },
 } satisfies Record<string, MechDef>;
 export type MechId = keyof typeof MECHS;
 export const MECH_IDS = Object.keys(MECHS) as MechId[];
