@@ -1,7 +1,7 @@
 {
-  "name": "extraction-demo",
+  "name": "hex-extraction",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,7 +10,8 @@
     "test": "vitest run",
     "build": "tsc --noEmit && vite build && vite build --ssr server/main.ts --outDir dist-server",
     "start": "node dist-server/main.js",
-    "start:lan": "node dist-server/main.js --host"
+    "start:lan": "node dist-server/main.js --host",
+    "sim": "vite build --ssr scripts/sim.ts --outDir .sim --logLevel error && node .sim/sim.js"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
@@ -24,5 +25,8 @@
     "typescript": "^7.1.2",
     "vite": "^8.4.5",
     "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22.13"
   }
 }

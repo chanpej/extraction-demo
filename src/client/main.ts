@@ -24,13 +24,15 @@ class App {
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }); this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap; this.renderer.shadowMap.autoUpdate = false; this.renderer.autoClear = false; this.camera.rotation.order = 'YXZ';
     this.stage = new Stage(new World(), this.renderer); this.fx = new Fx(this.stage.scene, this.stage.dot); this.view = new ViewModel(this.stage.scene.environment, this.stage.dot); this.post = new Post(this.renderer); this.renderer.shadowMap.needsUpdate = true; setIcons(gunIcons(Object.values(ITEMS).filter(i => i.weapon).map(i => i.id)));
-    this.joinCode = new URLSearchParams(location.search).get('room'); this.applyQuality(); addEventListener('resize', () => this.resize()); this.events(); setVolume(settings.fx, settings.music);
+    this.joinCode = new URLSearchParams(location.search).get('room'); this.autoQ = this.baseQ = this.guess(); this.applyQuality(); addEventListener('resize', () => this.resize()); this.events(); setVolume(settings.fx, settings.music);
     this.conn = new Conn(m => this.receive(m), (on, msg) => { text('net', msg); show('net', !on); if (!on && this.match) { this.match.dispose(); this.match = null; this.toMenu(); } }); this.kit = { stage: this.stage, fx: this.fx, view: this.view, hud: this.hud, camera: this.camera, canvas, conn: this.conn };
   }
 
   // ---------- 画质 ----------
   private applyQuality() { this.post.quality = settings.quality === 'auto' ? this.autoQ : settings.quality; this.resize(); }
-  private autoQ: Quality = 'high';
+  private autoQ: Quality = 'high'; private baseQ: Quality = 'high';
+  /** 集成显卡直接从中画质起步，省掉开局的卡顿 */
+  private guess(): Quality { const gl = this.renderer.getContext(), e = gl.getExtension('WEBGL_debug_renderer_info'), n = e ? String(gl.getParameter(e.UNMASKED_RENDERER_WEBGL)) : ''; return /Intel(?!.*Arc)|Radeon\(TM\) Graphics|Vega|Mali|Adreno|SwiftShader|Basic Render/i.test(n) ? 'medium' : 'high'; }
   private resize() { const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight), d = Math.min(devicePixelRatio, this.post.quality === 'high' ? 1.5 : 1) * (settings.quality === 'auto' ? this.dprK : 1); this.renderer.setPixelRatio(d); this.renderer.setSize(w, h, false); this.post.resize(w * d, h * d); for (const c of [this.camera, this.view.camera]) { c.aspect = w / h; c.updateProjectionMatrix(); } }
   /** 自动画质：持续掉帧时降一档；若帧率没有改善，说明瓶颈不在这里（例如浏览器限帧），就恢复原档并停止调整 */
   private avg = 0.016; private trial: { q: Quality; k: number; before: number; t: number } | null = null; private pinned = false;
@@ -80,7 +82,7 @@ class App {
     addEventListener('click', e => { initAudio(); const b = find(e); if (!b || (b as HTMLButtonElement).disabled) return; sfx.click(); this.act(b.dataset.act!, b.dataset, false); });
     addEventListener('contextmenu', e => { e.preventDefault(); const b = find(e); if (b && !(b as HTMLButtonElement).disabled && ['stash', 'bagItem'].includes(b.dataset.act!)) this.act(b.dataset.act!, b.dataset, true); });
     addEventListener('submit', e => { e.preventDefault(); const v = $<HTMLInputElement>('joinCode').value.trim(); if (v) this.conn.send({ t: 'join', code: v }); });
-    addEventListener('input', e => { const t = e.target as HTMLInputElement, k = t.dataset?.set as keyof Settings | undefined; if (!k) return; const v = t.type === 'checkbox' ? t.checked : t.type === 'range' ? Number(t.value) : t.value; Object.assign(settings, { [k]: v }); saveSettings(); const o = t.parentElement!.querySelector('output'); if (o) o.textContent = k === 'fov' ? `${v}°` : k === 'fx' || k === 'music' ? `${Math.round(Number(v) * 100)}%` : Number(v).toFixed(2); if (k === 'quality') { this.autoQ = 'high'; this.dprK = 1; this.pinned = false; this.trial = null; this.applyQuality(); } setVolume(settings.fx, settings.music); });
+    addEventListener('input', e => { const t = e.target as HTMLInputElement, k = t.dataset?.set as keyof Settings | undefined; if (!k) return; const v = t.type === 'checkbox' ? t.checked : t.type === 'range' ? Number(t.value) : t.value; Object.assign(settings, { [k]: v }); saveSettings(); const o = t.parentElement!.querySelector('output'); if (o) o.textContent = k === 'fov' ? `${v}°` : k === 'fx' || k === 'music' ? `${Math.round(Number(v) * 100)}%` : Number(v).toFixed(2); if (k === 'quality') { this.autoQ = this.baseQ; this.dprK = 1; this.pinned = false; this.trial = null; this.applyQuality(); } setVolume(settings.fx, settings.music); });
     addEventListener('keydown', e => { if (this.watching && e.code === 'Escape') { this.watching = false; show('result', true); } });
     $('view').addEventListener('mousemove', e => { if (!this.match && e.buttons & 1) this.heroSpin += e.movementX * 0.012; });
   }
