@@ -1,41 +1,36 @@
 import * as THREE from 'three';
-import type { AgentId } from '../sim/config';
-import { ITEMS, type WeaponId } from '../sim/items';
+import type { HeroId } from '../sim/config';
 import type { Probe } from './gi';
-import { hardSurface } from './kit';
-import { SUN_DIR, SUN_E } from './palette';
-import { gunOf } from './guns';
-import { Arms, FORE } from './soldier';
+import { MOON_DIR, MOON_E } from './palette';
+import { FREE, pose, type ActKind, type Hold } from './moves';
+import { Hands } from './people';
 
-/** 第一人称武器的光照取自玩家所在位置 */
-const PROBE: Probe = { value: new THREE.Vector4(0, 0, 0, 1) }, SKIN = hardSurface(4.5, PROBE, 0.4, 0.62), SCALE = 0.9;
+/** 第一人称双手的光照取自玩家所在位置 */
+const PROBE: Probe = { value: new THREE.Vector4(0, 0, 0, 1) };
 /** 第一人称武器，单独一层渲染，不会插进墙里 */
 export class ViewModel {
-  readonly scene = new THREE.Scene(); readonly camera = new THREE.PerspectiveCamera(52, 1, 0.01, 10);
-  private sun = new THREE.DirectionalLight(0xffffff, 0); private root = new THREE.Group(); private gun = new THREE.Group(); private mag = new THREE.Group(); private arms: Arms | null = null; private left = new THREE.Vector3(0, -0.05, -0.3); private flash: THREE.Sprite; private light = new THREE.PointLight(0xffc070, 0, 3); private muzzleZ = -0.7; private sight = 0.1; private id = ''; private type: WeaponId = 'rifle';
-  private kick = 0; private swap = 0; private bob = 0; private flashT = 0; private sx = 0; private sy = 0; private land = 0; private throwT = 0; private air = 0;
-  constructor(env: THREE.Texture | null, dot: THREE.Texture) {
-    this.scene.environment = env; this.sun.color.setRGB(1, SUN_E[1] / SUN_E[0], SUN_E[2] / SUN_E[0]); this.scene.add(this.sun, this.root); this.root.add(this.gun, this.light); this.root.scale.setScalar(SCALE);
-    this.flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: dot, color: new THREE.Color(0xffb050).multiplyScalar(3), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })); this.root.add(this.flash);
+  readonly scene = new THREE.Scene(); readonly camera = new THREE.PerspectiveCamera(56, 1, 0.01, 10);
+  private moon = new THREE.DirectionalLight(new THREE.Color(...MOON_E).multiplyScalar(1 / MOON_E[2]), 0); private fire = new THREE.PointLight(0xffa050, 0, 4, 1.4); private hands = new Hands(PROBE); private hero: HeroId = 'warden'; private kind: ActKind = 'none'; private n = 0; private at = 9; private t = 0; private stop = 0;
+  private bob = 0; private sx = 0; private sy = 0; private land = 0; private air = 0; private jolt = new THREE.Vector3(); private trail: THREE.Mesh; private ribbon: { a: THREE.Vector3; b: THREE.Vector3; t: number }[] = []; private swap = 1;
+  constructor(env: THREE.Texture | null) {
+    this.scene.environment = env; this.scene.environmentIntensity = 1.4; this.scene.add(this.moon, this.fire, this.hands.root);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(24 * 2 * 3), 3)); g.setAttribute('k', new THREE.BufferAttribute(new Float32Array(24 * 2 * 2), 2)); const I: number[] = []; for (let i = 0; i < 23; i++) I.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2); g.setIndex(I);
+    this.trail = new THREE.Mesh(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { c: { value: new THREE.Color(0.5, 0.62, 0.8) } }, vertexShader: 'attribute vec2 k; varying vec2 v; void main(){ v=k; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: 'varying vec2 v; uniform vec3 c; void main(){ gl_FragColor=vec4(c*pow(v.x,1.6)*pow(v.y,5.)*.2,1.); }' })); this.trail.frustumCulled = false; this.scene.add(this.trail);
   }
-  setAgent(id: AgentId) { this.arms ??= this.addArms(); this.arms.setAgent(id); }
-  private addArms() { const a = new Arms(PROBE); this.scene.add(a.root); return a; }
-  setGun(id: string) { if (id === this.id) return; this.id = id; this.type = ITEMS[id].weapon!; this.gun.clear(); this.mag.clear(); const p = gunOf(id), g = p.build(SKIN, undefined, PROBE); this.mag.add(g.mag); this.gun.add(g.body, this.mag); this.muzzleZ = p.muzzle; this.sight = p.sight; this.swap = 1; }
-  fire(p: number) { this.kick = Math.min(1.8, this.kick + p); this.flashT = 0.05; this.flash.material.rotation = Math.random() * 6; }
-  toss() { this.throwT = 1; }
+  setHero(id: HeroId) { this.hero = id; this.hands.setHero(id); this.swap = 1; this.fire.color.setHex(id === 'binder' ? 0x9a5aff : 0xffa050); }
+  act(k: ActKind, n = 0) { this.kind = k; this.n = n; this.at = 0; if (k === 'swing') this.ribbon = []; }
+  /** 命中的瞬间冻结动作，制造“砍进去”的阻力感 */
+  freeze(t: number) { this.stop = Math.max(this.stop, t); this.jolt.set((Math.random() - 0.5) * 0.02, -0.012, 0.03); }
+  tint(rage: boolean, hunt: boolean) { (this.trail.material as THREE.ShaderMaterial).uniforms.c.value.setRGB(...(hunt ? [1.3, 0.12, 0.1] : rage ? [1.1, 0.3, 0.25] : this.hero === 'rivet' ? [0.7, 0.5, 0.3] : [0.42, 0.52, 0.68]) as [number, number, number]); }
   landed(v: number) { this.land = Math.min(1, v / 14); }
   sway(dx: number, dy: number) { this.sx = THREE.MathUtils.clamp(this.sx + dx * 0.00018, -0.035, 0.035); this.sy = THREE.MathUtils.clamp(this.sy + dy * 0.00018, -0.035, 0.035); }
-  /** 让武器与周围环境受同样的光：lit 表示玩家是否站在阳光下 */
-  relight(cam: THREE.Camera, lit: boolean, dt: number) { const p = cam.position; PROBE.value.set(p.x, p.y - 0.2, p.z, 1); this.sun.intensity += ((lit ? SUN_E[0] : 0) - this.sun.intensity) * (1 - Math.exp(-10 * dt)); this.sun.position.copy(SUN_DIR).applyQuaternion(cam.quaternion.clone().invert()); this.scene.environmentRotation.setFromQuaternion(cam.quaternion.clone().invert()); }
-  update(dt: number, speed: number, ads: number, reload: number, grounded: boolean, vy: number) {
-    const L = THREE.MathUtils.lerp, e = (k: number) => Math.exp(-k * dt); this.kick *= e(13); this.swap = Math.max(0, this.swap - dt * 4.5); this.throwT = Math.max(0, this.throwT - dt * 3); this.flashT -= dt; this.sx *= e(9); this.sy *= e(9); this.land *= e(8); this.air += ((grounded ? 0 : THREE.MathUtils.clamp(vy * 0.004, -0.04, 0.03)) - this.air) * (1 - e(8)); this.bob += speed * dt * 1.55;
-    const b = Math.min(1, speed / 6) * (1 - ads * 0.88), rl = reload > 0 ? reload : 0, dip = Math.sin(Math.min(1, rl * 1.15) * Math.PI), lefty = new THREE.Vector3(...FORE[this.type]); if (this.type === 'shotgun') lefty.z += Math.sin(Math.min(1, this.kick) * 3.1) * 0.07;
-    const magOut = rl > 0.12 && rl < 0.72 ? Math.sin(((rl - 0.12) / 0.6) * Math.PI) : 0; if (this.type !== 'shotgun' && this.type !== 'cannon') this.mag.position.set(0, -magOut * 0.28, magOut * 0.04); else this.mag.position.set(0, 0, this.type === 'shotgun' ? (rl > 0 ? Math.max(0, Math.sin(rl * 25)) * 0.07 : Math.sin(Math.min(1, this.kick) * 3.1) * 0.07) : 0); if (this.type === 'cannon') this.mag.rotation.z = rl * 6;
-    if (magOut) lefty.lerp(new THREE.Vector3(-0.02, -0.2 - magOut * 0.26, -0.08), 0.95); if (this.throwT > 0) lefty.add(new THREE.Vector3(-0.1, 0.22 * Math.sin(this.throwT * 3.1), -0.25 * Math.sin(this.throwT * 3.1))); this.left.lerp(lefty, 1 - e(18));
-    const z0 = this.type === 'cannon' ? -0.44 : -0.37; this.root.position.set(L(this.type === 'cannon' ? 0.1 : 0.125, 0, ads) - this.sx + Math.cos(this.bob) * 0.009 * b, L(this.type === 'cannon' ? -0.135 : -0.155, -this.sight * SCALE, ads) + this.sy + Math.abs(Math.sin(this.bob)) * 0.013 * b - this.swap * this.swap * 0.3 - dip * 0.05 - this.land * 0.05 + this.air, L(z0, this.type === 'cannon' ? -0.42 : -0.3, ads) + this.kick * 0.05);
-    this.root.rotation.set(this.kick * 0.065 - dip * 0.22 - this.swap * 0.6 + this.air * 1.5, L(0.05, 0, ads) + this.sx * 1.6 + dip * 0.25, dip * 0.4 + this.sx * 1.2 + Math.cos(this.bob) * 0.01 * b);
-    this.root.updateMatrixWorld(true); this.arms?.hold(this.gun, this.left); if (this.arms) this.arms.root.visible = !(this.type === 'rail' && ads > 0.9); const f = this.flashT > 0; this.flash.visible = f; this.flash.position.set(0, 0.015, this.muzzleZ); this.flash.scale.setScalar(this.type === 'shotgun' || this.type === 'rail' ? 0.55 : 0.32); this.light.position.set(0, 0.05, this.muzzleZ); this.light.intensity = f ? 2.2 : 0; this.root.visible = !(this.type === 'rail' && ads > 0.9);
+  relight(cam: THREE.Camera, lit: boolean, dt: number) { const p = cam.position; PROBE.value.set(p.x, p.y - 0.2, p.z, 1); this.moon.intensity += ((lit ? MOON_E[2] * 3.4 : 0) - this.moon.intensity) * (1 - Math.exp(-8 * dt)); this.moon.position.copy(MOON_DIR).applyQuaternion(cam.quaternion.clone().invert()); this.scene.environmentRotation.setFromQuaternion(cam.quaternion.clone().invert()); }
+  update(dt: number, speed: number, grounded: boolean, vy: number, hold: Hold = FREE, haste = 1) {
+    if (this.stop > 0) { this.stop -= dt; dt *= 0.06; } const e = (k: number) => Math.exp(-k * dt); this.t += dt; this.at += dt / (this.kind === 'swing' ? haste : 1); this.swap = Math.max(0, this.swap - dt * 2.5); this.sx *= e(9); this.sy *= e(9); this.land *= e(8); this.jolt.multiplyScalar(e(14)); this.air += ((grounded ? 0 : THREE.MathUtils.clamp(vy * 0.004, -0.04, 0.03)) - this.air) * (1 - e(8)); this.bob += speed * dt * 1.5;
+    const b = Math.min(1, speed / 6), p = pose(this.hero, this.kind, this.n, this.at, hold), off = new THREE.Vector3(-this.sx + Math.cos(this.bob) * 0.012 * b, this.sy + Math.abs(Math.sin(this.bob)) * 0.016 * b - this.swap ** 2 * 0.35 - this.land * 0.06 + this.air + Math.sin(this.t * 1.6) * 0.004, 0).add(this.jolt), tilt = new THREE.Euler(this.air * 1.2 - this.land * 0.1, this.sx * 1.4, this.sx * 1.1 + Math.cos(this.bob) * 0.012 * b);
+    if (b > 0.9 && speed > 8 && this.at > 0.7) { p.r[1] -= 0.05; p.l[1] -= 0.04; } this.hands.update(dt, this.t, p, off, tilt, this.at < 0.5 ? 60 : 16); const caster = this.hero === 'binder' || this.hero === 'lantern'; this.fire.intensity = caster ? (this.hero === 'lantern' ? 0.16 : 0.3) + Math.sin(this.t * 11) * 0.05 + Math.max(0, 0.25 - this.at) * 6 * +(this.kind === 'cast') : 0; if (caster) this.fire.position.set(p.r[0], p.r[1] + 0.08, -p.r[2] - 0.05); if (this.hero === 'lantern') this.fire.position.lerp(new THREE.Vector3(p.l[0], p.l[1] - 0.2, -p.l[2]), 0.6);
+    const ends = this.hands.ends(), live = this.kind === 'swing' && this.at < 0.26 && this.at > 0.02; if (ends && live) { this.ribbon.push({ ...ends, t: this.t }); if (this.ribbon.length > 24) this.ribbon.shift(); } this.ribbon = this.ribbon.filter(r => this.t - r.t < 0.13); const P = this.trail.geometry.attributes.position, K = this.trail.geometry.attributes.k, n = this.ribbon.length; this.trail.visible = n > 1; if (n > 1) { const ca = new THREE.CatmullRomCurve3(this.ribbon.map(r => r.a)), cb = new THREE.CatmullRomCurve3(this.ribbon.map(r => r.b)); for (let i = 0; i < 24; i++) { const u = i / 23, f = u * (n - 1), j = Math.min(n - 2, Math.floor(f)), t = this.ribbon[j].t + (this.ribbon[j + 1].t - this.ribbon[j].t) * (f - j), k = Math.max(0, 1 - (this.t - t) / 0.13), a = ca.getPoint(u), b = cb.getPoint(u); P.setXYZ(i * 2, a.x, a.y, a.z); P.setXYZ(i * 2 + 1, b.x, b.y, b.z); K.setXY(i * 2, k, 0); K.setXY(i * 2 + 1, k, 1); } P.needsUpdate = K.needsUpdate = true; }
   }
-  /** 枪口在世界坐标中的近似位置 */
-  muzzle(cam: THREE.Camera, ads: number) { return new THREE.Vector3(THREE.MathUtils.lerp(0.19, 0, ads), THREE.MathUtils.lerp(-0.14, -0.09, ads), this.muzzleZ - 0.45).applyMatrix4(cam.matrixWorld); }
+  /** 施法手在世界坐标中的近似位置 */
+  muzzle(cam: THREE.Camera, left = false) { return new THREE.Vector3(left ? -0.16 : 0.16, -0.16, -0.75).applyMatrix4(cam.matrixWorld); }
 }

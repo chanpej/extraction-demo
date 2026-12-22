@@ -5,20 +5,20 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 
 const BASE = `${import.meta.env.BASE_URL}assets/`;
-export const SURFACES = ['concrete', 'plaster', 'container', 'metal', 'sheet', 'tread', 'floor', 'asphalt', 'apron', 'sand'] as const;
+export const SURFACES = ['castle', 'brick', 'stone', 'cobble', 'slate', 'wood', 'plank', 'tile', 'plaster', 'metal', 'tread', 'sand'] as const;
 export type SurfaceId = (typeof SURFACES)[number];
 export interface Pbr { c: THREE.Texture; n: THREE.Texture; r: THREE.Texture }
-const MODELS = ['concrete_road_barrier_02', 'Barrel_01', 'barrel_03', 'wooden_crate_02', 'old_military_crate', 'ammo_box', 'exterior_aircon_unit', 'steel_frame_shelves_01', 'street_lamp_01', 'utility_box_02', 'power_box_01', 'metal_tool_chest', 'security_camera_01', 'service_pistol', 'grass_medium_01', 'modular_industrial_pipes_01', 'modular_airduct_rectangular_01', 'soldier'] as const;
+const MODELS = ['antique_estoc', 'ornate_war_hammer', 'treasure_chest', 'Lantern_01', 'lantern_chandelier_01', 'Chandelier_01', 'GothicCabinet_01', 'GothicCommode_01', 'GothicBed_01', 'vintage_grandfather_clock_01', 'marble_bust_01', 'horse_statue_01', 'brass_candleholders', 'brass_goblets', 'wine_barrel_01', 'fancy_picture_frame_01', 'ornate_mirror_01', 'ArmChair_01', 'Barrel_01', 'wooden_crate_02', 'old_military_crate', 'street_lamp_01', 'modular_industrial_pipes_01', 'grass_medium_01', 'soldier'] as const;
 export type ModelId = (typeof MODELS)[number];
 /** 有远景简化版的模型 */
-const FAR: ModelId[] = ['concrete_road_barrier_02', 'Barrel_01', 'barrel_03', 'wooden_crate_02', 'ammo_box', 'exterior_aircon_unit', 'steel_frame_shelves_01', 'street_lamp_01', 'utility_box_02'];
+const FAR: ModelId[] = ['street_lamp_01', 'wooden_crate_02', 'wine_barrel_01', 'Barrel_01'];
 export interface Assets { tex: Record<SurfaceId, Pbr>; models: Record<ModelId, GLTF>; far: Partial<Record<ModelId, GLTF>>; sky: THREE.DataTexture; gi: Uint8Array }
 
 /** 一次载入全部素材；progress 收到 0–1 */
 export async function loadAssets(progress: (k: number) => void, aniso: number): Promise<Assets> {
   let done = 0; const total = SURFACES.length * 3 + MODELS.length + FAR.length + 2, tick = <T>(v: T) => { progress(++done / total); return v; }, tl = new THREE.TextureLoader(), gl = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const t = (n: string, srgb = false) => tl.loadAsync(`${BASE}tex/${n}.webp`).then(x => { x.wrapS = x.wrapT = THREE.RepeatWrapping; x.anisotropy = aniso; if (srgb) x.colorSpace = THREE.SRGBColorSpace; return tick(x); });
-  const model = (m: string) => gl.loadAsync(`${BASE}models/${m}.glb`).then(g => { g.scene.updateMatrixWorld(true); return tick(g); }), [tex, models, far, sky, gi] = await Promise.all([
+  const model = (m: string) => gl.loadAsync(`${BASE}models/${m}.glb`).then(g => { g.scene.updateMatrixWorld(true); g.scene.traverse(o => { if (o instanceof THREE.Mesh && !(o instanceof THREE.SkinnedMesh)) o.material = plainGlass(o.material as THREE.Material); }); return tick(g); }), [tex, models, far, sky, gi] = await Promise.all([
     Promise.all(SURFACES.map(async s => { const [c, n, r] = await Promise.all([t(`${s}_c`, true), t(`${s}_n`), t(`${s}_r`)]); return [s, { c, n, r }] as const; })),
     Promise.all(MODELS.map(async m => [m, await model(m)] as const)), Promise.all(FAR.map(async m => [m, await model(`${m}_far`)] as const)),
     new HDRLoader().setDataType(THREE.HalfFloatType).loadAsync(`${BASE}sky/sky.hdr`).then(tick), fetch(`${BASE}sky/gi.bin`).then(async r => { if (!r.ok) throw new Error('缺少光照数据'); return tick(new Uint8Array(await r.arrayBuffer())); }),
@@ -26,6 +26,8 @@ export async function loadAssets(progress: (k: number) => void, aniso: number): 
   return { tex: Object.fromEntries(tex) as Assets['tex'], models: Object.fromEntries(models) as Assets['models'], far: Object.fromEntries(far), sky, gi };
 }
 
+/** 透射玻璃会让引擎把整个场景重画一遍，换成普通半透明材质 */
+function plainGlass(m: THREE.Material) { if (!(m instanceof THREE.MeshPhysicalMaterial)) return m; const n = new THREE.MeshStandardMaterial({ name: m.name, color: m.color, map: m.map, normalMap: m.normalMap, roughnessMap: m.roughnessMap, metalnessMap: m.metalnessMap, emissive: m.emissive, emissiveMap: m.emissiveMap, roughness: m.roughness, metalness: m.metalness, side: m.side, transparent: m.transparent || m.transmission > 0, opacity: m.transmission > 0 ? 0.35 : m.opacity }); if (n.transparent) n.depthWrite = false; return n; }
 /** 把模型里的网格烘到同一坐标系，返回可实例化的几何与材质；filter 按节点名筛选 */
 export function flatten(g: GLTF, filter?: RegExp) {
   const out: { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial; name: string }[] = [], box = new THREE.Box3();

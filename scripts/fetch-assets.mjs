@@ -3,8 +3,12 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
 const ROOT = resolve('assets-src/polyhaven'), UA = { 'User-Agent': 'asset-fetch/1.0' };
-const MODELS = ['concrete_road_barrier','concrete_road_barrier_02','Barrel_01','barrel_03','wooden_crate_02','old_military_crate','ammo_box','modular_industrial_pipes_01','modular_airduct_rectangular_01','exterior_aircon_unit','steel_frame_shelves_01','street_lamp_01','utility_box_02','power_box_01','grass_medium_01','shrub_sorrel_01','metal_tool_chest','security_camera_01','service_pistol'];
-const TEX = ['concrete_wall_008','concrete_floor_worn_001','metal_plate','corrugated_iron','asphalt_02','white_plaster_02','factory_wall','aerial_asphalt_01','rusty_metal_02','sand_01'], HDRI = 'kloofendal_48d_partly_cloudy_puresky';
+const MODELS = [
+  'ornate_war_hammer', 'antique_estoc',
+  'treasure_chest', 'Lantern_01', 'lantern_chandelier_01', 'Chandelier_01', 'GothicCabinet_01', 'GothicCommode_01', 'GothicBed_01', 'vintage_grandfather_clock_01', 'marble_bust_01', 'horse_statue_01', 'brass_candleholders', 'brass_goblets', 'wine_barrel_01', 'fancy_picture_frame_01', 'ornate_mirror_01', 'ArmChair_01',
+  'Barrel_01', 'wooden_crate_02', 'old_military_crate', 'street_lamp_01', 'modular_industrial_pipes_01', 'grass_medium_01',
+];
+const TEX = ['castle_brick_07', 'medieval_red_brick', 'stone_brick_wall_001', 'cobblestone_floor_04', 'roof_slates_03', 'wood_floor_worn', 'weathered_brown_planks', 'stone_tiles_02', 'white_plaster_02', 'rusty_metal_02', 'metal_plate', 'sand_01'], HDRI = 'dikhololo_night';
 const info = id => fetch(`https://api.polyhaven.com/files/${id}`, { headers: UA }).then(r => r.json());
 const jobs = [], add = (path, f) => { const p = resolve(ROOT, path); if (!p.startsWith(ROOT + sep)) throw new Error('非法路径 ' + path); if (new URL(f.url).hostname !== 'dl.polyhaven.org') throw new Error('非预期域名 ' + f.url); jobs.push({ p, ...f }); };
 await Promise.all([

@@ -3,26 +3,26 @@ import * as THREE from 'three';
 import { beforeAll, expect, it } from 'vitest';
 import { buildMods } from '../src/sim/build';
 import { Fighter, type Cmd } from '../src/sim/fighter';
-import { FREE_KIT } from '../src/sim/items';
-import { World, rockShape } from '../src/sim/world';
+import { World } from '../src/sim/world';
 
 let w: World;
 beforeAll(async () => { await RAPIER.init(); w = new World(); });
-const cmd = (q: number, o: Partial<Cmd> = {}): Cmd => ({ q, x: 0, z: 0, a: 0, p: 0, b: 0, w: 0, r: 0, ...o });
-it('出生点、撤离点、空投点都在空地上，且互相走得通', () => {
-  const pts = [...w.spawns, ...w.extracts, ...w.dropSites]; for (const p of pts) expect(w.nav.isFree(p.x, p.z), JSON.stringify(p)).toBe(true);
-  for (const p of pts) { const e = w.nav.path(w.spawns[0], p).at(-1); expect(!!e && Math.hypot(e.x - p.x, e.z - p.z) < 1.2, JSON.stringify([p, e])).toBe(true); }
+const cmd = (q: number, o: Partial<Cmd> = {}): Cmd => ({ q, x: 0, z: 0, a: 0, p: 0, b: 0, r: 0, ...o }), V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+const bare = { pack: null, c: [null, null] as [null, null] };
+it('出生点、撤离点、降临点都在空地上，且互相走得通', () => {
+  const pts = [...w.spawns, ...w.extracts, ...w.dropSites], bad = pts.filter(p => { const e = w.nav.path(w.spawns[0], p).at(-1); return !w.nav.isFree(p.x, p.z) || (p !== w.spawns[0] && (!e || Math.hypot(e.x - p.x, e.z - p.z) > 1.2)); }); expect(bad).toEqual([]);
 });
-it('每个地面物资箱都够得着', () => { const bad = w.loot.filter(l => l.y < 1).filter(l => { const a = w.approach(l), e = a && w.nav.path(w.spawns[0], a).at(-1); return !a || !e || Math.hypot(e.x - a.x, e.z - a.z) > 1; }); expect(bad).toEqual([]); });
-it('高处的箱子都有支撑，不会悬空', () => { const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z), bad = w.loot.filter(l => l.y > 0.5).filter(l => !w.ray(V(l.x, l.y - 0.02, l.z), V(0, -1, 0), 0.15)); expect(bad).toEqual([]); });
-it('岩石网格没有无效顶点', () => { for (const r of w.rocks) expect(rockShape(r).position.every(Number.isFinite)).toBe(true); });
-it('机兵区域可达', () => { const bad = w.mechZones.filter(z => { const e = w.nav.path(w.spawns[0], z.p).at(-1); return !e || Math.hypot(e.x - z.p.x, e.z - z.p.z) > 2.5; }); expect(bad).toEqual([]); });
-it('弹跳板能把人送上高处', () => {
-  const f = new Fighter(w, 'gale'), m = buildMods('gale', new Set(), {}, { pack: null });
-  const res = w.pads.map(p => { f.reset(p.x, p.z, FREE_KIT, m); let q = 0, top = 0; for (let i = 0; i < 150; i++) { const r = f.step(cmd(++q)); top = Math.max(top, f.pos.y); if (r.landed) break; } return { pad: [p.x, p.z], y: +f.pos.y.toFixed(1), top: +top.toFixed(1), at: [+f.pos.x.toFixed(1), +f.pos.z.toFixed(1)] }; });
+it('每个箱子都够得着', () => { const bad = w.loot.filter(l => { const a = w.approach(l), e = a && w.nav.path(w.spawns[0], a).at(-1); return !a || !e || Math.hypot(e.x - a.x, e.z - a.z) > 1; }); expect(bad).toEqual([]); console.log('箱子', w.loot.length, '灯', w.lamps.length, '构件', w.parts.length, '道具', w.props.length, '巢穴', w.lairs.length); });
+it('怪物巢穴可达', () => { const bad = w.lairs.filter(z => { const q = w.nav.randomNear(z.p.x, z.p.z, 0, z.r), e = q && w.nav.path(w.spawns[0], q).at(-1); return !q || !e || Math.hypot(e.x - q.x, e.z - q.z) > 2.5; }); expect(bad).toEqual([]); });
+it('街道贯通：每条街从头走到尾都不被堵死', () => { for (const { a, b } of w.roads) { const s = w.nav.randomNear(a[0], a[1], 0, 6)!, g = w.nav.randomNear(b[0], b[1], 0, 6)!; let len = 0, p = s; for (const q of w.nav.path(s, g)) { len += Math.hypot(q.x - p.x, q.z - p.z); p = q; } expect(Math.hypot(p.x - g.x, p.z - g.z), JSON.stringify([a, b])).toBeLessThan(1.5); expect(len).toBeLessThan(Math.hypot(a[0] - b[0], a[1] - b[1]) * 1.35); } });
+it('路灯照亮地面，暗巷保持黑暗', () => { const l = w.lamps.find(x => x.street)!; expect(w.lit(l.x, l.z)).toBe(true); let n = 0, dark = 0; for (let x = -110; x < 110; x += 3) for (let z = -110; z < 88; z += 3) if (w.nav.isFree(x, z)) { n++; if (!w.lit(x, z)) dark++; } console.log('黑暗占比', (dark / n).toFixed(2)); expect(dark / n).toBeGreaterThan(0.3); expect(dark / n).toBeLessThan(0.8); });
+it('蒸汽井能把人送上屋顶', () => {
+  const f = new Fighter(w, 'warden'), m = buildMods('warden', new Set(), {}, bare);
+  const res = w.pads.map(p => { f.reset(p.x, p.z, m); let q = 0, top = 0; for (let i = 0; i < 220; i++) { const r = f.step(cmd(++q)); top = Math.max(top, f.pos.y); if (r.landed && f.pos.y > 1) break; } return { pad: [p.x, p.z], y: +f.pos.y.toFixed(1), top: +top.toFixed(1), at: [+f.pos.x.toFixed(1), +f.pos.z.toFixed(1)] }; });
   f.dispose(); console.log(JSON.stringify(res)); for (const r of res) expect(r.y, JSON.stringify(r)).toBeGreaterThan(3.5);
 });
-it('坡道能走上去', () => {
-  const f = new Fighter(w, 'gale'), m = buildMods('gale', new Set(), {}, { pack: null });
-  for (const [x, z, a, y] of [[0.5, 5.7, -Math.PI / 2, 4], [-0.5, -5.7, Math.PI / 2, 4], [46.5, 44.5, 0, 3.6]] as const) { f.reset(x, z, FREE_KIT, m); let top = 0; for (let i = 0; i < 170; i++) { f.step(cmd(i + 1, { z: 1, a })); top = Math.max(top, f.pos.y); } expect(top, `${x},${z}`).toBeGreaterThan(y - 0.15); } f.dispose();
+it('能走进教堂正门，也能从码头落水', () => {
+  const f = new Fighter(w, 'warden'), m = buildMods('warden', new Set(), {}, bare); f.reset(0, -36, m); for (let i = 1; i < 200; i++) f.step(cmd(i, { z: 1 })); expect(f.pos.z).toBeLessThan(-50); expect(w.sees(V(0, 1.6, -40), V(0, 1.6, -58))).toBe(true);
+  f.reset(10, 90, m); for (let i = 1; i < 200; i++) f.step(cmd(i, { z: 1, a: Math.PI })); expect(f.pos.y).toBeLessThan(-2.5); const q = w.shore(f.pos); expect(w.nav.isFree(q.x, q.z)).toBe(true); f.dispose();
 });
+it('亮着的街灯才算安全区，坏灯不算', () => { const poles = w.props.filter(p => p.m === 'street_lamp_01'); expect(poles.some(p => p.off)).toBe(true); for (const p of poles) expect(w.lamps.some(l => l.street && l.x === p.x && l.z === p.z), JSON.stringify(p)).toBe(!p.off); });

@@ -20,6 +20,8 @@ export class Nav {
   }
   blockCircle(cx: number, cz: number, r: number, pad = 0.55) { this.each(cx, cz, r + pad, (x, z) => Math.hypot(x - cx, z - cz) < r + pad); }
 
+  /** 重新开放一个格子（码头栈桥架在水面上） */
+  free(x: number, z: number) { this.blocked[this.cell(x, z)] = 0; }
   private cell(x: number, z: number) { const c = (v: number) => Math.max(0, Math.min(this.n - 1, Math.floor(v + this.half))); return c(z) * this.n + c(x); }
   private point(c: number): P2 { return { x: (c % this.n) + 0.5 - this.half, z: Math.floor(c / this.n) + 0.5 - this.half }; }
   isFree(x: number, z: number) { return Math.abs(x) < this.half && Math.abs(z) < this.half && !this.blocked[this.cell(x, z)]; }

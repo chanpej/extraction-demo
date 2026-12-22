@@ -1,6 +1,6 @@
 import type { C2S, S2C } from '../sim/protocol';
 
-const KEY = 'hex-extraction-token';
+const KEY = 'fog-harbor-token';
 /** 玩家身份：浏览器本地生成的随机令牌。换浏览器即换账号 */
 function token() {
   const make = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');

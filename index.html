@@ -2,45 +2,47 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>海克斯撤离</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2l12 7v14l-12 7-12-7V9z' fill='%2317212b' stroke='%2366d9ff' stroke-width='2'/%3E%3Cpath d='M16 8l5 8-5 8-5-8z' fill='%2366d9ff'/%3E%3C/svg%3E">
+<title>雾港</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23140f0b'/%3E%3Cpath d='M3 16C8 8 24 8 29 16 24 24 8 24 3 16Z' fill='none' stroke='%23c89a4a' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23c89a4a'/%3E%3Cpath d='M16 11v10' stroke='%23140f0b' stroke-width='2.4'/%3E%3C/svg%3E">
 </head>
 <body>
 <canvas id="view"></canvas>
-<div id="loading"><div class="hexload"></div><p id="loadMsg">正在部署战区…</p></div>
+<div id="loading"><svg viewBox="0 0 120 70"><path d="M6 35C30 6 90 6 114 35 90 64 30 64 6 35Z"/><circle cx="60" cy="35" r="17"/><path class="slit" d="M60 19C64 28 64 42 60 51 56 42 56 28 60 19Z"/></svg><p id="loadMsg">正在翻阅卷宗…</p></div>
 
 <div id="hud" class="hidden">
-  <div id="ultGlow"></div><div id="cloak"></div><div id="scope" class="hidden"><i></i><i></i><b></b></div><div id="world"></div><div id="hurtdir"><i></i></div>
-  <div id="cross"><i></i><i></i><i></i><i></i><b></b></div><div id="hitmark"><i></i><i></i></div>
+  <div id="ultGlow"></div><div id="cloak"></div><div id="world"></div><div id="hurtdir"><i></i></div>
+  <div id="cross"><i></i><i></i><i></i><i></i><b></b></div><div id="hitmark"><i></i><i></i></div><div id="word"></div>
+  <div id="chargeBox" class="hidden"><div class="track"><div id="chargeBar"></div></div></div>
   <div id="mapBox"><canvas id="minimap" width="220" height="220"></canvas></div>
   <div id="top"><div id="timer"></div><div id="threat" title="威胁等级"></div><div id="status"></div></div>
-  <div id="objective"></div><div id="tips" class="hidden"><b>新手提示</b><span><kbd>WASD</kbd>移动 <kbd>空格</kbd>跳跃</span><span><kbd>左键</kbd>射击 <kbd>右键</kbd>瞄准 <kbd>R</kbd>换弹</span><span><kbd>Shift</kbd>冲刺 <kbd>E</kbd>技能 <kbd>Q</kbd>大招</span><span><kbd>F</kbd>搜箱子 <kbd>Tab</kbd>背包 <kbd>M</kbd>地图</span><span><kbd>C</kbd>选海克斯 <kbd>H</kbd>医疗 <kbd>G</kbd>护盾</span></div><div id="feed"></div><div id="notes"></div>
+  <div id="objective"></div><div id="tips" class="hidden"><b>初来乍到</b><span><kbd>WASD</kbd>移动 <kbd>空格</kbd>跳跃</span><span><kbd>左键</kbd>普攻 <kbd>右键</kbd>副技能</span><span><kbd>Shift</kbd>位移 <kbd>E</kbd>技能 <kbd>Q</kbd>大招</span><span><kbd>F</kbd>搜箱子 <kbd>Tab</kbd>背包 <kbd>M</kbd>地图</span><span><kbd>H</kbd>急救包 <kbd>G</kbd>镇定剂 <kbd>C</kbd>契约</span><span>站在灯光下可以恢复理智</span></div><div id="feed"></div><div id="notes"></div>
   <div id="banner"><h2 id="bannerT"></h2><p id="bannerS"></p></div>
   <div id="pending" class="hidden"></div><div id="prompt" class="hidden"></div>
   <div id="casting" class="hidden"><div class="track"><div id="castBar"></div></div></div>
   <div id="extract" class="hidden"><span id="extractT"></span><div class="track"><div id="extractBar"></div></div></div>
-  <div id="health"><div id="augRow"></div><div class="lv"><span id="lvl"></span><div class="track"><div id="xpBar"></div></div></div><div class="hp"><span id="hpText"></span><small id="hpMax"></small></div><div id="bar"><i id="barHp"></i><i id="barArmor"></i><i id="barShield"></i></div><div id="bagInfo"></div></div>
+  <div id="health"><div id="augRow"></div><div id="sanity"><svg viewBox="0 0 48 28"><g id="sanEye"><path d="M2 14C12 1 36 1 46 14 36 27 12 27 2 14Z"/><circle cx="24" cy="14" r="7.5"/><path class="slit" d="M24 7C26 11 26 17 24 21 22 17 22 11 24 7Z"/></g></svg><div><div class="track"><div id="barSan"></div></div><small><span id="sanWhy"></span><b id="sanText"></b></small></div></div>
+    <div class="hp"><span id="hpText"></span><small id="hpMax"></small></div><div id="bar"><i id="barHp"></i><i id="barArmor"></i><i id="barShield"></i></div><div class="lv"><span id="lvl"></span><div class="track"><div id="xpBar"></div></div></div><div id="bagInfo"></div></div>
   <div id="ult"><div><span id="ultIco"></span><b id="ultT"></b></div><small id="ultName"></small></div>
   <div id="right">
+    <div id="magBox"><span id="mag"></span><small id="magMax"></small></div>
     <div class="skills">
-      <div id="skMed" class="sk sm"><span>💊</span><b id="skMedT"></b><small>H</small></div><div id="skCell" class="sk sm"><span>🔌</span><b id="skCellT"></b><small>G</small></div>
-      <div id="skDash" class="sk"><span>💨</span><b id="skDashT"></b><small>Shift 冲刺</small></div><div id="skSkill" class="sk"><span id="skillIco"></span><b id="skSkillT"></b><small>E <u id="skillName"></u></small></div>
+      <div id="skMed" class="sk sm"><span>🩹</span><b id="skMedT"></b><small>H</small></div><div id="skTonic" class="sk sm"><span>🧪</span><b id="skTonicT"></b><small>G</small></div>
+      <div id="skAlt" class="sk"><span id="altIco"></span><b id="skAltT"></b><small>右键 <u id="altName"></u></small></div><div id="skShift" class="sk"><span id="shiftIco"></span><b id="skShiftT"></b><small>Shift <u id="shiftName"></u></small></div><div id="skSkill" class="sk"><span id="skillIco"></span><b id="skSkillT"></b><small>E <u id="skillName"></u></small></div>
     </div>
-    <div class="gun"><div id="gunIco"></div><div><span id="ammo"></span><small id="reserve"></small></div><div id="gunName"></div></div>
   </div>
 </div>
 
 <div id="panel" class="hidden">
-  <div class="col" id="boxCol"><h3 id="boxName"></h3><div id="boxItems" class="grid"></div><button data-act="takeAll">[F] 全部拿取</button></div>
+  <div class="col" id="boxCol"><h3 id="boxName"></h3><div id="boxItems" class="grid"></div><button data-act="takeAll">[F] 全部取走</button></div>
   <div class="col"><div id="gearRow"></div><h3 id="bagName"></h3><div id="bagItems" class="grid"></div></div>
-  <footer><span>左键：拿取 / 装备 / 使用　右键：丢弃</span><button data-act="closeBag">[Tab] 关闭</button></footer>
+  <footer><span>左键：拿取 / 装备 / 使用　右键：丢弃　◉ 表示每分钟流失的理智</span><button data-act="closeBag">[Tab] 合上</button></footer>
 </div>
-<div id="choose" class="hidden"><h2>选择海克斯</h2><div id="cards"></div><button id="reroll" data-act="reroll"></button><p id="chooseTip" class="dim"></p></div>
-<div id="pause" class="screen hidden"><h2 id="pauseT"></h2><button class="main" data-act="resume">继续</button><div id="pauseSet"></div><button data-act="quit">放弃行动（丢失携带的一切）</button></div>
+<div id="choose" class="hidden"><h2>缔结契约</h2><div id="cards"></div><button id="reroll" data-act="reroll"></button><p id="chooseTip" class="dim"></p></div>
+<div id="pause" class="screen hidden"><h2 id="pauseT"></h2><button class="main" data-act="resume">继续</button><div id="pauseSet"></div><button data-act="quit">放弃（留下携带的一切）</button></div>
 <div id="result" class="screen hidden"></div>
 
 <div id="menu" class="hidden">
-  <header><div class="logo"><svg viewBox="0 0 32 32"><path d="M16 2l12 7v14l-12 7-12-7V9z" fill="none" stroke="#66d9ff" stroke-width="2"/><path d="M16 8l5 8-5 8-5-8z" fill="#66d9ff"/></svg><h1>海克斯撤离</h1></div><nav id="tabs"></nav><div id="who"></div></header>
+  <header><div class="logo"><svg viewBox="0 0 48 28"><path d="M2 14C12 1 36 1 46 14 36 27 12 27 2 14Z"/><circle cx="24" cy="14" r="7.5"/><path class="slit" d="M24 7C26 11 26 17 24 21 22 17 22 11 24 7Z"/></svg><h1>雾 港</h1></div><nav id="tabs"></nav><div id="who"></div></header>
   <main id="page"></main>
   <div id="agentCard"></div><div id="go"></div>
 </div>

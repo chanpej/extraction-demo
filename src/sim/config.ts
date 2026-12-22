@@ -1,34 +1,49 @@
-export const PLAYER = {
-  shieldDelay: 4.5, shieldRegen: 28, jump: 7, gravity: 19, dashSpeed: 30, dashTime: 0.17, dashCd: 5, adsSpeed: 0.62, runMul: 1.32, runDelay: 1.1,
-  bag: 16, medHeal: 80, medTime: 1.6, cellTime: 1.6, cellArmor: 40, nadeDamage: 110, nadeRadius: 5.5, ultCharge: 1000, ultPassive: 1 / 260,
+export const PLAYER = { shieldDelay: 5, shieldRegen: 25, jump: 7, gravity: 19, runMul: 1.3, runDelay: 1.2, bag: 16, medHeal: 90, medTime: 1.6, tonicTime: 1.4, tonicSan: 45, ultCharge: 1100, ultPassive: 1 / 240 };
+export const MATCH = { time: 14 * 60, countdown: 3, extractOpen: 240, searchTime: 0.65, extractHold: 10, extractRadius: 4, interp: 100, rewind: 400, maxHumans: 6, maxAgents: 12, reconnect: 60, threatStep: 130, threatMax: 5, monsterCap: 60, drops: [110, 300, 500] };
+/** 理智：0–100。越低法术越强，也越容易看见不存在的东西 */
+export const SANITY = { drain: 0.2, light: 0.45, near: 0.8, nearDist: 11, power: 0.4, broken: 5, lampRadius: 7.5 };
+
+// ---------- 调查员 ----------
+export interface Ability { name: string; desc: string; icon: string }
+export interface HeroDef { name: string; role: string; line: string; color: number; hp: number; shield: number; speed: number; melee: boolean; mag: number; reload: number; prim: Ability; sec: Ability; shift: Ability & { cd: number; max: number }; skill: Ability & { cd: number }; ult: Ability & { time: number } }
+export const HEROES = {
+  warden: { name: '守夜人', role: '近战 · 刺客', line: '“我猎杀的东西，都曾经有名字。”', color: 0xb8402f, hp: 175, shield: 60, speed: 6.9, melee: true, mag: 0, reload: 0,
+    prim: { name: '细剑三连', desc: '快速三连斩，第三下伤害更高', icon: '🗡️' }, sec: { name: '格挡', desc: '减少正面 70% 伤害；抢在命中前一刻格挡，可震退近战、弹回法术', icon: '✋' },
+    shift: { name: '蒸汽钩爪', desc: '射向墙面或地面，把自己拉过去', icon: '🪝', cd: 6, max: 1 }, skill: { name: '血祭', desc: '献出 25 生命，5 秒内攻速 +45%', icon: '🩸', cd: 11 }, ult: { name: '狂猎', desc: '8 秒内吸血 40%、移速 +25%，每次击杀刷新钩爪', icon: '🌑', time: 8 } },
+  rivet: { name: '铆钉', role: '近战 · 坦克', line: '“锅炉不停，我就不停。”', color: 0xc98a3a, hp: 270, shield: 80, speed: 6.1, melee: true, mag: 0, reload: 0,
+    prim: { name: '战锤横扫', desc: '沉重的大范围横扫，可同时击中多个敌人', icon: '🔨' }, sec: { name: '蒸汽冲拳', desc: '按住蓄力，松开冲出；把人撞上墙会造成重创', icon: '👊' },
+    shift: { name: '喷汽跳跃', desc: '向前高高跃起', icon: '💨', cd: 6, max: 1 }, skill: { name: '齿轮力场', desc: '展开一面挡住敌方法术的护盾，持续 7 秒', icon: '⚙️', cd: 13 }, ult: { name: '锅炉过载', desc: '重创并震飞 9 米内的所有敌人', icon: '💥', time: 0.6 } },
+  binder: { name: '缚咒师', role: '远程 · 输出', line: '“它们在听。所以我说得很轻。”', color: 0x7a4fd0, hp: 150, shield: 50, speed: 6.4, melee: false, mag: 14, reload: 1.35,
+    prim: { name: '虚空弹', desc: '发射会轻微追踪的虚空弹', icon: '🔮' }, sec: { name: '三重低语', desc: '短暂蓄力后连发三枚，消耗 4 点理智', icon: '🌀' },
+    shift: { name: '虚空闪现', desc: '瞬间向移动方向闪出 8 米', icon: '✨', cd: 5, max: 2 }, skill: { name: '深渊触手', desc: '在指定位置唤出触手，缠住并持续伤害敌人', icon: '🐙', cd: 11 }, ult: { name: '旧日之眼', desc: '召出巨眼，把周围敌人吸入并撕扯 4 秒', icon: '👁️', time: 1 } },
+  lantern: { name: '提灯人', role: '远程 · 辅助', line: '“只要还有一盏灯亮着。”', color: 0xe0b04a, hp: 160, shield: 60, speed: 6.3, melee: false, mag: 18, reload: 1.25,
+    prim: { name: '灯焰弹', desc: '灼烧敌人，也能治疗命中的队友', icon: '🔥' }, sec: { name: '光链', desc: '按住连接准星处的目标：治疗队友，灼烧敌人', icon: '🔗' },
+    shift: { name: '烛影滑行', desc: '化作烛影向前滑行，期间难以被看清', icon: '🕯️', cd: 6, max: 1 }, skill: { name: '圣光区', desc: '放下灯火：为己方恢复生命与理智，并照出隐身者', icon: '🏮', cd: 13 }, ult: { name: '破晓', desc: '自己与附近队友回满生命和理智、无敌 2 秒，并眩晕附近怪物', icon: '🌅', time: 2 } },
+} satisfies Record<string, HeroDef>;
+export type HeroId = keyof typeof HEROES;
+export const HERO_IDS = Object.keys(HEROES) as HeroId[];
+
+/** 近战连段：windup 出手到命中的时间，gap 到下一击的间隔 */
+export interface Swing { dmg: number; windup: number; gap: number; reach: number; arc: number; push: number }
+export const SWINGS: Record<'warden' | 'rivet', Swing[]> = {
+  warden: [{ dmg: 39, windup: 0.1, gap: 0.36, reach: 3.1, arc: 0.45, push: 0 }, { dmg: 39, windup: 0.1, gap: 0.36, reach: 3.1, arc: 0.45, push: 0 }, { dmg: 62, windup: 0.17, gap: 0.58, reach: 3.4, arc: 0.55, push: 2 }],
+  rivet: [{ dmg: 62, windup: 0.22, gap: 0.7, reach: 3.4, arc: 0.2, push: 4 }, { dmg: 62, windup: 0.22, gap: 0.7, reach: 3.4, arc: 0.2, push: 4 }],
 };
-export const MATCH = { time: 15 * 60, countdown: 3, extractOpen: 270, searchTime: 0.65, extractHold: 10, extractRadius: 4, interp: 100, rewind: 400, maxHumans: 6, maxAgents: 12, reconnect: 60, threatStep: 140, threatMax: 5, mechCap: 60, drops: [120, 320, 540] };
+export const SPELL = { binder: { dmg: 24, gap: 0.32, speed: 38, turn: 1.5, life: 1.6 }, whisper: { dmg: 24, charge: 0.45, cd: 1.6, san: 4 }, lantern: { dmg: 26, gap: 0.36, speed: 38, turn: 0.7, life: 1.5 }, beam: { heal: 42, dmg: 42, range: 20 }, punch: { dmg: 45, bonus: 60, wall: 55, time: 0.42 }, hook: { range: 30, speed: 27, time: 1.1 } };
 
-// ---------- 特工 ----------
-export interface AgentDef { name: string; role: string; color: number; hp: number; shield: number; speed: number; dash: number; skill: string; skillDesc: string; skillCd: number; ult: string; ultDesc: string; ultTime: number; icon: string; ultIcon: string }
-export const AGENTS = {
-  gale: { name: '烈风', role: '突击', color: 0xff8a2a, hp: 150, shield: 50, speed: 6.6, dash: 2, skill: '脉冲榴弹', skillDesc: '投出一枚触碰即爆的榴弹', skillCd: 8, ult: '过载', ultDesc: '7 秒内无限弹药、射速 +50%，并透视附近敌人', ultTime: 7, icon: '💣', ultIcon: '⚡' },
-  aegis: { name: '铁卫', role: '重装', color: 0x3f8cff, hp: 200, shield: 75, speed: 6, dash: 1, skill: '力场护盾', skillDesc: '在身前展开一面可以穿过射击的护盾，持续 7 秒', skillCd: 13, ult: '震地重击', ultDesc: '重创并击飞 9 米内的所有敌人', ultTime: 0.5, icon: '🛡️', ultIcon: '🔨' },
-  shade: { name: '幽影', role: '刺客', color: 0x9b5cff, hp: 140, shield: 50, speed: 7, dash: 2, skill: '光学迷彩', skillDesc: '隐身 4 秒并加速，开火会解除', skillCd: 13, ult: '猎杀视界', ultDesc: '8 秒内透视附近敌人、移速 +25%、伤害 +25%', ultTime: 8, icon: '👻', ultIcon: '👁️' },
-  spring: { name: '灵泉', role: '支援', color: 0x2fcf8f, hp: 150, shield: 60, speed: 6.5, dash: 2, skill: '治疗力场', skillDesc: '放下持续 6 秒的力场，每秒治疗自己和队友 22 点', skillCd: 14, ult: '生命脉冲', ultDesc: '立即为自己和附近队友回满生命护盾，并无敌 2.5 秒', ultTime: 2.5, icon: '💚', ultIcon: '✨' },
-} satisfies Record<string, AgentDef>;
-export type AgentId = keyof typeof AGENTS;
-export const AGENT_IDS = Object.keys(AGENTS) as AgentId[];
-
-// ---------- 机兵 ----------
-export interface MechDef { name: string; hp: number; speed: number; damage: number; xp: number; burst: number; gap: number; cooldown: number; range: number; bolt: number; spread: number; scale: number; tier: number; color: number }
-export const MECHS = {
-  guard: { name: '巡逻机兵', hp: 110, speed: 3.4, damage: 8, xp: 40, burst: 4, gap: 0.13, cooldown: 1.6, range: 24, bolt: 36, spread: 0.035, scale: 1, tier: 0, color: 0xd9643a },
-  rusher: { name: '突袭机兵', hp: 75, speed: 5.6, damage: 11, xp: 35, burst: 2, gap: 0.18, cooldown: 1.1, range: 9, bolt: 28, spread: 0.06, scale: 0.88, tier: 0, color: 0xe0b32e },
-  sniper: { name: '狙击机兵', hp: 90, speed: 2.8, damage: 42, xp: 55, burst: 1, gap: 1.1, cooldown: 2.8, range: 55, bolt: 110, spread: 0.006, scale: 1.05, tier: 1, color: 0x2f9e8f },
-  heavy: { name: '重装机兵', hp: 340, speed: 2.3, damage: 10, xp: 90, burst: 10, gap: 0.09, cooldown: 2.6, range: 28, bolt: 32, spread: 0.055, scale: 1.3, tier: 1, color: 0x7d3fb5 },
-  boss: { name: '守护者', hp: 3000, speed: 2.4, damage: 13, xp: 400, burst: 14, gap: 0.08, cooldown: 2.2, range: 34, bolt: 36, spread: 0.05, scale: 1.9, tier: 3, color: 0xb02a3a },
-} satisfies Record<string, MechDef>;
-export type MechId = keyof typeof MECHS;
-export const MECH_IDS = Object.keys(MECHS) as MechId[];
+// ---------- 怪物 ----------
+export interface MonsterDef { name: string; hp: number; speed: number; damage: number; xp: number; melee: number; windup: number; cooldown: number; range: number; bolt: number; burst: number; scale: number; tier: number; fear: number }
+export const MONSTERS = {
+  deep: { name: '深潜者', hp: 130, speed: 5.3, damage: 22, xp: 40, melee: 2.5, windup: 0.42, cooldown: 1.1, range: 2.1, bolt: 0, burst: 0, scale: 1, tier: 0, fear: 1 },
+  cult: { name: '邪教徒', hp: 105, speed: 3.6, damage: 15, xp: 45, melee: 0, windup: 0.55, cooldown: 2, range: 24, bolt: 26, burst: 3, scale: 1, tier: 0, fear: 0.6 },
+  brute: { name: '深潜者祭司', hp: 400, speed: 4, damage: 42, xp: 100, melee: 3.3, windup: 0.65, cooldown: 1.6, range: 2.8, bolt: 0, burst: 0, scale: 1.42, tier: 1, fear: 1.6 },
+  shog: { name: '修格斯', hp: 3200, speed: 3, damage: 48, xp: 420, melee: 6, windup: 0.8, cooldown: 1.7, range: 5, bolt: 20, burst: 5, scale: 2.1, tier: 3, fear: 3.5 },
+} satisfies Record<string, MonsterDef>;
+export type MonsterId = keyof typeof MONSTERS;
+export const MONSTER_IDS = Object.keys(MONSTERS) as MonsterId[];
 export const THREAT = { hp: 0.14, damage: 0.1 };
 
 export type Mode = 'ffa' | 'duo' | 'coop';
 export const MODE_NAME: Record<Mode, string> = { ffa: '各自为战', duo: '双人小队', coop: '全员合作' };
-export const DIFF_NAME = ['新兵', '老兵', '精英'];
-export const BOT_NAMES = ['渡鸦', '白狼', '铁砧', '夜莺', '赤狐', '灰隼', '海妖', '石匠', '蝎尾', '寒鸦', '猎户', '磐石', '流萤', '黑曜', '信天翁', '雷鸣'];
+export const DIFF_NAME = ['初访者', '老练者', '无可救药'];
+export const BOT_NAMES = ['渡鸦', '奥古斯特', '夜莺', '莫里亚蒂', '黑荆棘', '伊莎贝尔', '钟表匠', '掘墓人', '灰鸽', '维克托', '药剂师', '哑先知', '海因里希', '白蜡', '蜡像师', '洛伦佐'];

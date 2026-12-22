@@ -1,44 +1,42 @@
 import * as THREE from 'three';
 import { AUGMENTS, augment, buildMods, offer, xpNeed, type AugId, type Gear } from './build';
-import { AGENT_IDS, BOT_NAMES, MATCH, MECH_IDS, PLAYER, THREAT, type MechId } from './config';
-import { BTN, Fighter, STEP, WALL, rayBody, rayWall, shotDamage, type Cmd, type Shot } from './fighter';
+import { BOT_NAMES, HERO_IDS, MATCH, MONSTER_IDS, PLAYER, SANITY, SPELL, SWINGS, THREAT, type MonsterId } from './config';
+import { BTN, Fighter, MOVE, STEP, WALL, inSwing, rayBody, rayWall, type Cmd } from './fighter';
 import { Brain } from './bot';
-import { FREE_KIT, ITEMS, WEAPON_IDS, isFree, rollLoot, valueOf } from './items';
-import { Mech, type MechCtx } from './mech';
+import { CHARM_IDS, ITEMS, madness, rollLoot, valueOf } from './items';
+import { Monster, type MonsterCtx } from './monster';
 import { beginRaid, endRaid, type Profile } from './profile';
-import { FLAG, type AgentInfo, type BoxInfo, type C2S, type Item, type MechPose, type MemberInfo, type Pose, type RoomOpts, type S2C, type Score, type Settle, type V3, type WallInfo, type ZoneInfo } from './protocol';
+import { FLAG, type AgentInfo, type BoxInfo, type C2S, type Item, type MemberInfo, type MonsterPose, type OrbKind, type Pose, type RoomOpts, type S2C, type Score, type Settle, type V3, type WallInfo, type ZoneInfo, type ZoneKind } from './protocol';
 import { World } from './world';
 
 const V = THREE.Vector3, clamp = THREE.MathUtils.clamp, r3 = (n: number) => Math.round(n * 1000) / 1000, v3 = (v: THREE.Vector3): V3 => [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)];
-const TIER = ['物资箱', '高级物资箱', '核心保险箱'];
-export const gunCode = (id: string) => WEAPON_IDS.indexOf(ITEMS[id].weapon!) * 4 + ITEMS[id].rarity;
+const TIER = ['旧木箱', '黄铜宝箱', '封印圣匣'];
 
 export interface Box { info: BoxInfo; center: THREE.Vector3; items: Item[]; revealed: number; t: number; fresh: boolean }
 interface Track { ts: number; p: THREE.Vector3 }
 interface Wall { id: number; team: number; p: THREE.Vector3; yaw: number; hp: number; left: number }
-interface Zone { id: number; team: number; by: Agent; p: THREE.Vector3; r: number; left: number }
-interface Nade { n: number; by: Agent; p: THREE.Vector3; v: THREE.Vector3; life: number }
-interface Bolt { n: number; by: Mech; p: THREE.Vector3; d: THREE.Vector3; speed: number; life: number; rocket: boolean }
+interface Zone { id: number; k: ZoneKind; team: number; by: Agent; p: THREE.Vector3; r: number; left: number; tick: number; age: number }
+interface Orb { n: number; k: OrbKind; team: number; by: Agent | null; mon: Monster | null; p: THREE.Vector3; d: THREE.Vector3; speed: number; life: number; dmg: number; turn: number; tg: number }
+type Unit = Agent | Monster;
 
 /** 房间里的一个真人。连接断开时 send 换成空函数，身份仍保留以便重连 */
 export interface Member { key: string; profile: Profile; send: (m: S2C) => void; online: boolean; offT: number; agent: Agent | null; score: Score | null }
 
 export class Agent {
-  hp = 0; shield = 0; armor = 0; armorMax = 0; alive = true; state: 'alive' | 'dead' | 'out' = 'alive'; sinceHit = 99; medT = 0; medMax = 1; medKind: 'med' | 'cell' = 'med'; invul = 0; phoenix = false;
-  bag: Item[] = []; gear: Gear = { w: [...FREE_KIT], armor: null, pack: null }; augs = new Set<AugId>(); level = 1; xp = 0; pending = 1; choices: AugId[] = []; rerolls = 2; kills = 0; mechs = 0;
+  hp = 0; shield = 0; armor = 0; armorMax = 0; san = 100; alive = true; state: 'alive' | 'dead' | 'out' = 'alive'; sinceHit = 99; medT = 0; medMax = 1; medKind: 'med' | 'tonic' = 'med'; invul = 0; phoenix = false; hits = 0; slam: { by: Agent; t: number } | null = null; punched = new Set<number>(); beamT = 0; dread = 0;
+  bag: Item[] = []; gear: Gear = { c: [null, null], armor: null, pack: null }; augs = new Set<AugId>(); level = 1; xp = 0; pending = 1; choices: AugId[] = []; rerolls = 2; kills = 0; mons = 0;
   queue: Cmd[] = []; credit = 0; lastQ = 0; ack = 0; readonly track: Track[] = []; open: Box | null = null; extractT = 0; warned = -1e9; lastFoe = 0; killer: Agent | null = null; brain: Brain | null = null;
   constructor(readonly id: number, readonly name: string, readonly team: number, readonly f: Fighter, readonly member: Member | null) {}
   get cap() { return this.f.mods.bag; }
   get value() { return valueOf(this.bag.map(i => i[1])); }
-  get shieldGap() { return this.f.mods.shield - this.shield + (this.armorMax ? Math.min(PLAYER.cellArmor, this.armorMax - this.armor) : 0); }
   send(m: S2C) { this.member?.send(m); }
 }
 
 export class Room {
-  readonly world = new World(); readonly members: Member[] = []; agents: Agent[] = []; mechs: Mech[] = []; boxes: Box[] = [];
+  readonly world = new World(); readonly members: Member[] = []; agents: Agent[] = []; monsters: Monster[] = []; boxes: Box[] = [];
   phase: 'lobby' | 'count' | 'play' = 'lobby'; opts: RoomOpts = { mode: 'ffa', bots: 9, diff: 1 }; auto = 0; paused = false;
   time = 0; left = 0; threat = 0; extracts: { x: number; z: number }[] = [];
-  private walls: Wall[] = []; private zones: Zone[] = []; private nades: Nade[] = []; private bolts: Bolt[] = []; private uid = 100; private names: string[] = []; private fresh = 0; private freshLeft = 0; private wait = 0; private opened = false; private ticks = 0; private last: Score[] = []; private drops: { at: number; eta: number; x: number; z: number }[] = []; private sight = new Map<number, number>();
+  private walls: Wall[] = []; private zones: Zone[] = []; private orbs: Orb[] = []; private uid = 100; private names: string[] = []; private fresh = 0; private freshLeft = 0; private wait = 0; private opened = false; private ticks = 0; private last: Score[] = []; private drops: { at: number; eta: number; x: number; z: number }[] = []; private sight = new Map<number, number>();
   constructor(readonly code: string, readonly kind: 'solo' | 'quick' | 'private', private onSave: (m: Member) => void = () => {}) {}
   dispose() { this.agents.forEach(a => a.f.dispose()); this.agents = []; this.world.physics.free(); }
 
@@ -50,9 +48,9 @@ export class Room {
   drop(m: Member): boolean { m.online = false; m.send = () => {}; if (m.agent?.alive) { m.offT = MATCH.reconnect; m.agent.queue = []; return true; } this.leave(m); return false; }
   resume(m: Member, send: Member['send']) { m.send = send; m.online = true; send({ t: 'joined', code: this.code, kind: this.kind }); if (m.agent?.alive) { m.agent.lastQ = m.agent.ack = 0; m.agent.queue = []; this.sendStart(m.agent); if (this.phase === 'play') send({ t: 'go' }); } else this.lobby(); }
   private lobby() {
-    this.members.forEach(m => m.send({ t: 'lobby', playing: this.phase !== 'lobby', opts: this.opts, auto: Math.ceil(this.auto), last: this.last.map(s => ({ ...s, you: m.score === s })), members: this.members.map((x, i): MemberInfo => ({ name: x.profile.name, agent: x.profile.agent, level: x.profile.level, host: i === 0, you: x === m, state: x.agent?.state ?? 'lobby' })) }));
+    this.members.forEach(m => m.send({ t: 'lobby', playing: this.phase !== 'lobby', opts: this.opts, auto: Math.ceil(this.auto), last: this.last.map(s => ({ ...s, you: m.score === s })), members: this.members.map((x, i): MemberInfo => ({ name: x.profile.name, hero: x.profile.hero, level: x.profile.level, host: i === 0, you: x === m, state: x.agent?.state ?? 'lobby' })) }));
   }
-  /** 基地里改了特工或装备后刷新房间列表 */
+  /** 事务所里换了角色或装备后刷新房间列表 */
   refresh() { if (this.phase === 'lobby') this.lobby(); }
   private field(msg: S2C, except?: Agent) { for (const a of this.agents) if (a !== except) a.send(msg); }
   get extractOpen() { return MATCH.time - this.left >= MATCH.extractOpen; }
@@ -60,7 +58,7 @@ export class Room {
 
   start() {
     if (this.phase !== 'lobby' || !this.members.length) return;
-    this.phase = 'count'; this.wait = this.kind === 'solo' ? 1.5 : MATCH.countdown; this.left = MATCH.time; this.threat = 0; this.opened = false; this.paused = false; this.auto = 0; this.boxes = []; this.mechs = []; this.walls = []; this.zones = []; this.nades = []; this.bolts = []; this.sight.clear(); this.last = [];
+    this.phase = 'count'; this.wait = this.kind === 'solo' ? 1.5 : MATCH.countdown; this.left = MATCH.time; this.threat = 0; this.opened = false; this.paused = false; this.auto = 0; this.boxes = []; this.monsters = []; this.walls = []; this.zones = []; this.orbs = []; this.sight.clear(); this.last = [];
     const w = this.world; for (const l of w.loot) this.addBox(TIER[l.tier], l.tier, new V(l.x, l.y, l.z), rollLoot(l.tier), 0, l.ry);
     const e = w.extracts; this.extracts = (Math.random() < 0.5 ? [0, 1, 2] : [3, 4, 5]).map(i => ({ ...e[i] }));
     this.drops = MATCH.drops.map((at, i) => { const s = w.dropSites[(i + Math.floor(Math.random() * w.dropSites.length)) % w.dropSites.length]; return { at, eta: 0, x: s.x, z: s.z }; });
@@ -70,38 +68,37 @@ export class Room {
     const place = (t: number) => { let s = spot.get(t); if (s === undefined) { s = used++; spot.set(t, s); } const p = w.spawns[order[(k + s * step) % order.length]]; return w.nav.randomNear(p.x, p.z, 0, 2.5) ?? p; };
     this.agents.forEach(a => a.f.dispose()); this.agents = [];
     this.members.forEach((m, i) => {
-      const load = beginRaid(m.profile); this.onSave(m); const t = team(i, false), p = place(t), f = new Fighter(w, m.profile.agent), a = new Agent(this.uid++, m.profile.name, t, f, m); m.agent = a; m.score = null;
-      this.equip(a, load.w, load.armor, load.pack, load.bag, p); a.phoenix = true; this.agents.push(a);
+      const load = beginRaid(m.profile); this.onSave(m); const t = team(i, false), p = place(t), f = new Fighter(w, m.profile.hero), a = new Agent(this.uid++, m.profile.name, t, f, m); m.agent = a; m.score = null;
+      this.equip(a, load.c, load.armor, load.pack, load.bag, p); a.phoenix = true; this.agents.push(a);
     });
     this.names = names; for (let i = this.members.length; i < total; i++) { const t = team(i, true); this.addBot(t, place(t)); }
     this.fresh = 0; this.freshLeft = this.opts.bots * 2;
-    for (const z of w.mechZones) { if (this.agents.some(a => Math.hypot(a.f.pos.x - z.p.x, a.f.pos.z - z.p.z) < 17)) continue; for (const kind of z.kinds) this.spawnMech(kind as MechId, z.p, z.r); }
+    for (const z of w.lairs) { if (this.agents.some(a => Math.hypot(a.f.pos.x - z.p.x, a.f.pos.z - z.p.z) < 16)) continue; for (const kind of z.kinds) this.spawn(kind, z.p, z.r); }
     for (const a of this.agents) if (a.member) this.sendStart(a);
     this.lobby();
   }
   private addBot(team: number, p: { x: number; z: number }) {
-    const f = new Fighter(this.world, AGENT_IDS[Math.floor(Math.random() * AGENT_IDS.length)]), name = this.names.shift() ?? '无名氏', a = new Agent(this.uid++, name, team, f, null), d = this.opts.diff, up = Math.random() < [0.15, 0.4, 0.8][d]; this.names.push(name);
-    const g: [string, string] = up ? [WEAPON_IDS[Math.floor(Math.random() * WEAPON_IDS.length)] + d, FREE_KIT[1]] : [...FREE_KIT]; if (g[0].startsWith('shotgun')) g[1] = 'rifle0';
-    this.equip(a, g, d === 0 ? null : d === 1 ? (Math.random() < 0.5 ? 'armor1' : null) : Math.random() < 0.6 ? 'armor2' : 'armor1', null, ['medkit'], p); a.phoenix = true; this.agents.push(a); a.brain = new Brain(this, a, d); this.autoPick(a); return a;
+    const f = new Fighter(this.world, HERO_IDS[Math.floor(Math.random() * HERO_IDS.length)]), name = this.names.shift() ?? '无名氏', a = new Agent(this.uid++, name, team, f, null), d = this.opts.diff, charm = () => (Math.random() < [0.2, 0.5, 0.9][d] ? CHARM_IDS[Math.floor(Math.random() * CHARM_IDS.length)] + Math.min(3, Math.floor(Math.random() * (d + 1))) : null); this.names.push(name);
+    this.equip(a, [charm(), charm()], d === 0 ? null : d === 1 ? (Math.random() < 0.5 ? 'armor1' : null) : Math.random() < 0.6 ? 'armor2' : 'armor1', null, ['medkit', 'tonic'], p); a.phoenix = true; this.agents.push(a); a.brain = new Brain(this, a, d); this.autoPick(a); return a;
   }
-  /** 有 AI 特工出局后，从远离所有人的地图边缘补充新的 */
+  /** 有 AI 调查员出局后，从远离所有人的地图边缘补充新的 */
   private reinforce() {
     if (this.freshLeft <= 0 || this.left < 200 || this.living.filter(a => a.brain).length >= this.opts.bots || (this.fresh += STEP) < 22) return; this.fresh = 0;
     const p = this.world.spawns.map(s => ({ s, d: Math.min(...this.living.map(a => Math.hypot(a.f.pos.x - s.x, a.f.pos.z - s.z))) })).sort((x, y) => y.d - x.d)[0]; if (p.d < 28) return;
-    this.freshLeft--; const a = this.addBot(1000 + this.uid, p.s); this.field({ t: 'agentAdd', a: { id: a.id, name: a.name, agent: a.f.agent, team: a.team, bot: true } }); this.field({ t: 'note', m: `${a.name} 进入了战区`, c: '#cfe3f2' });
+    this.freshLeft--; const a = this.addBot(1000 + this.uid, p.s); this.field({ t: 'agentAdd', a: { id: a.id, name: a.name, hero: a.f.hero, team: a.team, bot: true } }); this.field({ t: 'note', m: `${a.name} 走进了雾里`, c: '#cfe3f2' });
   }
-  private equip(a: Agent, w: [string, string], armor: string | null, pack: string | null, bag: string[], p: { x: number; z: number }) {
-    a.gear = { w: [...w], armor, pack }; a.bag = bag.map(i => this.item(i)); a.armor = a.armorMax = armor ? ITEMS[armor].power! : 0;
-    const t = a.member?.profile.talents ?? {}, m = buildMods(a.f.agent, a.augs, t, a.gear); a.f.reset(p.x, p.z, a.gear.w, m, (t.ultstart ?? 0) * 0.1); a.hp = m.hp; a.shield = m.shield;
+  private equip(a: Agent, c: [string | null, string | null], armor: string | null, pack: string | null, bag: string[], p: { x: number; z: number }) {
+    a.gear = { c: [...c], armor, pack }; a.bag = bag.map(i => this.item(i)); a.armor = a.armorMax = armor ? ITEMS[armor].power! : 0;
+    const t = a.member?.profile.talents ?? {}, m = buildMods(a.f.hero, a.augs, t, a.gear); a.f.reset(p.x, p.z, m, (t.ultstart ?? 0) * 0.1); a.hp = m.hp; a.shield = m.shield;
   }
   private sendStart(a: Agent) {
-    a.send({ t: 'start', tal: a.member?.profile.talents ?? {}, id: a.id, agent: a.f.agent, x: a.f.pos.x, z: a.f.pos.z, solo: this.kind === 'solo', mode: this.opts.mode, wait: Math.max(0, this.wait), ext: this.extracts, boxes: this.boxes.map(b => b.info), walls: this.walls.map(w => this.wallInfo(w, a)), zones: this.zones.map(z => this.zoneInfo(z, a)),
-      agents: this.agents.filter(x => x.alive || x === a).map((x): AgentInfo => ({ id: x.id, name: x.name, agent: x.f.agent, team: x.team, bot: !x.member })) });
+    a.send({ t: 'start', tal: a.member?.profile.talents ?? {}, id: a.id, hero: a.f.hero, x: a.f.pos.x, z: a.f.pos.z, solo: this.kind === 'solo', mode: this.opts.mode, wait: Math.max(0, this.wait), ext: this.extracts, boxes: this.boxes.map(b => b.info), walls: this.walls.map(w => this.wallInfo(w, a)), zones: this.zones.map(z => this.zoneInfo(z, a)),
+      agents: this.agents.filter(x => x.alive || x === a).map((x): AgentInfo => ({ id: x.id, name: x.name, hero: x.f.hero, team: x.team, bot: !x.member })) });
     this.sendInv(a); this.sendAug(a); if (this.threat) a.send({ t: 'threat', n: this.threat });
   }
   private finish() {
-    this.last = this.agents.map(a => { const s: Score = { name: a.name, agent: a.f.agent, bot: !a.member, out: a.state === 'out', value: a.state === 'out' ? a.value : 0, kills: a.kills }; if (a.member) a.member.score = s; return s; }).sort((a, b) => +b.out - +a.out || b.value - a.value || b.kills - a.kills);
-    this.phase = 'lobby'; this.agents.forEach(a => a.f.dispose()); this.agents = []; this.mechs = []; for (const m of [...this.members]) { m.agent = null; if (!m.online) this.members.splice(this.members.indexOf(m), 1); }
+    this.last = this.agents.map(a => { const s: Score = { name: a.name, hero: a.f.hero, bot: !a.member, out: a.state === 'out', value: a.state === 'out' ? a.value : 0, kills: a.kills }; if (a.member) a.member.score = s; return s; }).sort((a, b) => +b.out - +a.out || b.value - a.value || b.kills - a.kills);
+    this.phase = 'lobby'; this.agents.forEach(a => a.f.dispose()); this.agents = []; this.monsters = []; for (const m of [...this.members]) { m.agent = null; if (!m.online) this.members.splice(this.members.indexOf(m), 1); }
     if (this.kind === 'quick') this.auto = 25; this.lobby();
   }
 
@@ -119,20 +116,20 @@ export class Room {
     }
   }
   private enqueue(a: Agent, c: Cmd) {
-    if (!c || ![c.q, c.x, c.z, c.a, c.p, c.b, c.w, c.r].every(n => typeof n === 'number' && Number.isFinite(n))) return;
-    if (!Number.isInteger(c.q) || c.q <= a.lastQ || c.q > a.lastQ + 1000 || (c.w !== 0 && c.w !== 1)) return;
-    a.lastQ = c.q; a.queue.push({ q: c.q, x: clamp(c.x, -1, 1), z: clamp(c.z, -1, 1), a: c.a, p: clamp(c.p, -1.54, 1.54), b: c.b & 1023, w: c.w, r: c.r }); if (a.queue.length > 30) a.queue.shift();
+    if (!c || ![c.q, c.x, c.z, c.a, c.p, c.b, c.r].every(n => typeof n === 'number' && Number.isFinite(n))) return;
+    if (!Number.isInteger(c.q) || c.q <= a.lastQ || c.q > a.lastQ + 1000) return;
+    a.lastQ = c.q; a.queue.push({ q: c.q, x: clamp(c.x, -1, 1), z: clamp(c.z, -1, 1), a: c.a, p: clamp(c.p, -1.54, 1.54), b: c.b & 1023, r: c.r }); if (a.queue.length > 30) a.queue.shift();
   }
 
-  // ---------- 海克斯与等级 ----------
+  // ---------- 契约与等级 ----------
   private sendAug(a: Agent) { if (a.pending > 0 && !a.choices.length) a.choices = offer(a.augs, a.level); a.send({ t: 'aug', own: [...a.augs], pending: a.pending, choices: a.choices, rerolls: a.rerolls }); }
   private gainXp(a: Agent, n: number) { a.xp += n; let up = false; while (a.xp >= xpNeed(a.level)) { a.xp -= xpNeed(a.level); a.level++; up = true; a.hp = Math.min(a.f.mods.hp, a.hp + 30); if (a.augs.size + a.pending < AUGMENTS.length) a.pending++; } if (up) { if (a.brain) this.autoPick(a); else this.sendAug(a); } }
   private autoPick(a: Agent) { while (a.pending > 0) { a.choices = offer(a.augs, a.level); this.pick(a, Math.floor(Math.random() * a.choices.length)); } }
   pick(a: Agent, i: number) { const id = Number.isInteger(i) ? a.choices[i] : undefined; if (a.pending <= 0 || !id) return; a.pending--; a.choices = []; a.augs.add(augment(id).id); this.rebuild(a); this.sendAug(a); }
   private rebuild(a: Agent) {
-    const f = a.f, o = f.mods, m = buildMods(f.agent, a.augs, a.member?.profile.talents ?? {}, a.gear); f.mods = m;
+    const f = a.f, o = f.mods, m = buildMods(f.hero, a.augs, a.member?.profile.talents ?? {}, a.gear); f.mods = m;
     if (m.hp > o.hp) a.hp += m.hp - o.hp; a.hp = Math.min(a.hp, m.hp); if (m.shield > o.shield) a.shield += m.shield - o.shield; a.shield = Math.min(a.shield, m.shield);
-    f.dashes += Math.max(0, m.dashMax - o.dashMax); f.skill += Math.max(0, m.skillMax - o.skillMax); if (m.mag !== o.mag) f.ammo.forEach((x, i) => { x.mag = Math.max(x.mag, f.magOf(i)); }); this.sendInv(a);
+    f.skill += Math.max(0, m.skillMax - o.skillMax); this.sendInv(a);
   }
 
   // ---------- 物资 ----------
@@ -152,7 +149,7 @@ export class Room {
   private reach(a: Agent, b: Box) { return a.f.eye().distanceTo(b.center) < 3.5; }
   open(a: Agent, id: number) {
     const b = this.boxes.find(x => x.info.id === id); if (!b || !this.reach(a, b)) return; a.open = b;
-    if (b.fresh) { b.fresh = false; a.f.addAmmo(1.5); if (a.augs.has('nose')) b.items.push(this.item(rollLoot(b.info.tier, 1)[0])); this.gainXp(a, b.info.kind === 2 ? 70 : 15 + b.info.tier * 10); }
+    if (b.fresh) { b.fresh = false; if (a.augs.has('nose')) b.items.push(this.item(rollLoot(b.info.tier, 1)[0])); this.gainXp(a, b.info.kind === 2 ? 70 : 15 + b.info.tier * 10); }
     this.sendBox(b);
   }
   take(a: Agent, u: number) {
@@ -163,20 +160,19 @@ export class Room {
   }
   /** 使用或穿戴背包里的物品 */
   use(a: Agent, u: number) {
-    const i = a.bag.findIndex(x => x[0] === u); if (i < 0) return; const it = a.bag[i], d = ITEMS[it[1]], g = a.gear, back = (id: string | null, dur?: number) => { if (id && !isFree(id)) a.bag.push(dur === undefined ? this.item(id) : [this.uid++, id, dur]); };
-    if (d.kind === 'med' || d.kind === 'cell') { this.medicate(a, d.kind); return; }
-    if (d.kind === 'loot') return;
-    if (d.kind === 'pack') { const cap = a.cap - (g.pack ? ITEMS[g.pack].power! : 0) + d.power!, old = g.pack; if (this.used(a) - d.size + (old ? ITEMS[old].size : 0) > cap) { a.send({ t: 'note', m: '换包后装不下现有物资', c: '#ff8a7a' }); return; } a.bag.splice(i, 1); g.pack = it[1]; back(old); this.rebuild(a); return; }
-    if (d.kind === 'weapon') { const s = a.f.wi, old = g.w[s]; if (this.used(a) - d.size + (isFree(old) ? 0 : ITEMS[old].size) > a.cap) { a.send({ t: 'note', m: '背包装不下换下来的武器', c: '#ff8a7a' }); return; } a.bag.splice(i, 1); g.w[s] = it[1]; a.f.setSlot(s, it[1]); back(old); } else { a.bag.splice(i, 1); const old = g.armor, dur = Math.round(a.armor); g.armor = it[1]; a.armorMax = d.power!; a.armor = it[2] ?? d.power!; back(old, dur); }
-    this.sendInv(a);
+    const i = a.bag.findIndex(x => x[0] === u); if (i < 0) return; const it = a.bag[i], d = ITEMS[it[1]], g = a.gear, back = (id: string | null, dur?: number) => { if (id) a.bag.push(dur === undefined ? this.item(id) : [this.uid++, id, dur]); };
+    if (d.kind === 'med' || d.kind === 'tonic') { this.medicate(a, d.kind); return; } if (d.kind === 'loot') return;
+    if (d.kind === 'pack') { const cap = a.cap - (g.pack ? ITEMS[g.pack].power! : 0) + d.power!, old = g.pack; if (this.used(a) - d.size + (old ? ITEMS[old].size : 0) > cap) { a.send({ t: 'note', m: '换包后装不下现有物品', c: '#ff8a7a' }); return; } a.bag.splice(i, 1); g.pack = it[1]; back(old); this.rebuild(a); return; }
+    if (d.kind === 'charm') { const s = !g.c[0] ? 0 : !g.c[1] ? 1 : ITEMS[g.c[0]].rarity <= ITEMS[g.c[1]].rarity ? 0 : 1, old = g.c[s]; a.bag.splice(i, 1); g.c[s] = it[1]; back(old); this.rebuild(a); return; } // 自动替换品质较低的那枚
+    a.bag.splice(i, 1); const old = g.armor, dur = Math.round(a.armor); g.armor = it[1]; a.armorMax = d.power!; a.armor = it[2] ?? d.power!; back(old, dur); this.sendInv(a);
   }
   private toss(a: Agent, u: number) {
     const i = a.bag.findIndex(x => x[0] === u); if (i < 0) return; const [it] = a.bag.splice(i, 1);
     if (a.open) { a.open.items.splice(a.open.revealed++, 0, it); this.sendBox(a.open); } else this.spill('丢弃的物资', 0, a.f.pos, [it]); this.sendInv(a);
   }
-  private medicate(a: Agent, k: 'med' | 'cell') {
-    if (a.medT > 0 || !a.bag.some(i => ITEMS[i[1]].kind === k) || (k === 'med' ? a.hp >= a.f.mods.hp : a.shieldGap <= 0)) return;
-    a.medKind = k; a.medT = a.medMax = (k === 'med' ? PLAYER.medTime : PLAYER.cellTime) * a.f.mods.medTime;
+  private medicate(a: Agent, k: 'med' | 'tonic') {
+    if (a.medT > 0 || !a.bag.some(i => ITEMS[i[1]].kind === k) || (k === 'med' ? a.hp >= a.f.mods.hp : a.san >= 100)) return;
+    a.medKind = k; a.medT = a.medMax = (k === 'med' ? PLAYER.medTime : PLAYER.tonicTime) * a.f.mods.medTime;
   }
 
   // ---------- 战斗 ----------
@@ -185,90 +181,118 @@ export class Room {
   }
   private blockedBy(team: number, o: THREE.Vector3, d: THREE.Vector3, max: number) { let t = max, wall: Wall | null = null; for (const w of this.walls) if (w.team !== team) { const h = rayWall(w.p, w.yaw, o, d); if (h !== null && h < t) { t = h; wall = w; } } return wall ? { t, wall } : null; }
   private hitWall(w: Wall, n: number) { w.hp -= n; this.field({ t: 'wallSet', id: w.id, hp: Math.max(0, w.hp / WALL.hp) }); }
-  private damageMul(a: Agent, o: { hp: number; max: number; full: boolean }, air: boolean) {
-    const h = (i: AugId) => a.augs.has(i);
-    return (h('greed') ? 1 + Math.min(0.5, (a.value / 500) * 0.05) : 1) * (h('glass') ? 1.6 : 1) * (h('execute') && o.hp < o.max * 0.35 ? 1.5 : 1) * (h('first') && o.full ? 1.4 : 1) * (h('aerial') && air ? 1.3 : 1) * (a.f.hunting ? 1.25 : 1);
+  private damageMul(a: Agent, o: { hp: number; max: number; full: boolean }) {
+    const h = (i: AugId) => a.augs.has(i); return a.f.mods.dmg * (1 + ((100 - a.san) / 100) * SANITY.power) * (h('greed') ? 1 + Math.min(0.5, (a.value / 500) * 0.05) : 1) * (h('execute') && o.hp < o.max * 0.35 ? 1.5 : 1) * (h('first') && o.full ? 1.4 : 1) * (h('abyss') && a.san < 50 ? 1.3 : 1);
   }
-  private shoot(a: Agent, c: Cmd, s: Shot) {
-    const ts = clamp(c.r, this.time - MATCH.rewind, this.time), range = a.f.gun().range, ends: V3[] = [], hits: [number, number, number, number, number][] = [], sum = new Map<Agent | Mech, { n: number; head: boolean; at: THREE.Vector3 }>();
-    const foes = [...this.living.filter(x => x.team !== a.team).map(x => ({ x: x as Agent | Mech, p: this.rewind(x.track, x.f.pos, ts), s: 1 })), ...this.mechs.map(x => ({ x: x as Agent | Mech, p: this.rewind(x.track, x.pos, ts), s: x.def.scale }))];
-    for (const d of s.dirs) {
-      let t = this.world.ray(s.origin, d, range)?.t ?? range, who: Agent | Mech | null = null, head = false; const w = this.blockedBy(a.team, s.origin, d, t); if (w) t = w.t;
-      for (const f of foes) { const h = rayBody(f.p, f.s, s.origin, d); if (h && h.t < t) { t = h.t; who = f.x; head = h.head; } }
-      const end = s.origin.clone().addScaledVector(d, t); ends.push(v3(end)); const n = shotDamage(s.gun, t, head) * (a.f.mods.twin ? 0.65 : 1);
-      if (who) { const e = sum.get(who) ?? { n: 0, head: false, at: end }; e.n += n; if (head) { e.head = true; e.at = end; } sum.set(who, e); } else if (w) { this.hitWall(w.wall, n); hits.push([...v3(end), Math.round(n), 3]); }
+  private foesOf(team: number) { return [...this.living.filter(x => x.team !== team).map(x => ({ x: x as Unit, p: x.f.pos, c: x.f.chest(), s: 1 })), ...(team === -1 ? [] : this.monsters.map(m => ({ x: m as Unit, p: m.pos, c: m.chest, s: m.def.scale as number })))]; }
+  private push(x: Unit, dx: number, dz: number, v: number, by: Agent | null, up = 0) { if (x instanceof Monster) { x.push(dx, dz, v); return; } const l = Math.hypot(dx, dz) || 1; x.f.vel.set((dx / l) * v, Math.max(x.f.vel.y, up || v * 0.22), (dz / l) * v); x.f.grounded = false; x.f.jetT = 0.35; if (by && v > 9) x.slam = { by, t: 0.5 }; }
+  private stagger(x: Unit, t: number) { if (x instanceof Monster) x.stagger(t); else x.f.stunT = Math.max(x.f.stunT, t); }
+
+  /** 近战命中：按出手者画面里的目标位置判定（延迟补偿），可同时命中多个 */
+  private swing(a: Agent, c: Cmd, k: number) {
+    const f = a.f, s = SWINGS[f.hero as 'warden' | 'rivet'][k], eye = f.eye(), ts = clamp(c.r, this.time - MATCH.rewind, this.time), reach = s.reach * f.mods.reach, hits: [number, number, number, number, number][] = []; let blocked = false;
+    for (const w of this.walls) if (w.team !== a.team) { const t = rayWall(w.p, w.yaw, eye, f.forward()); if (t !== null && t < reach) { this.hitWall(w, s.dmg); blocked = true; hits.push([...v3(eye.clone().addScaledVector(f.forward(), t)), s.dmg, 3]); } }
+    if (!blocked) for (const t of this.foesOf(a.team)) {
+      const p = this.rewind(t.x.track, t.p, ts); if (!inSwing(eye, f.yaw, f.pitch, p, t.s, reach, s.arc) || !this.world.sees(eye, t.c)) continue; const r = this.strike(a, t.x, s.dmg), at = v3(t.c.clone().lerp(eye, 0.25)); hits.push([...at, Math.round(r.n), r.dead ? 2 : r.guard ? 3 : k === 2 ? 1 : 0]); if (r.guard) continue;
+      if (f.mods.twin && !r.dead) { const e = this.strike(a, t.x, s.dmg * 0.4); hits.push([...at, Math.round(e.n), e.dead ? 2 : 0]); } if (s.push && !r.dead) this.push(t.x, t.p.x - f.pos.x, t.p.z - f.pos.z, s.push * 1.6, null); if (!r.dead) this.stagger(t.x, t.x instanceof Monster ? (f.hero === 'rivet' ? 0.35 : k === 2 ? 0.3 : 0.12) : 0);
     }
-    this.field({ t: 'shot', id: a.id, g: s.gun, e: ends }, a);
-    for (const [x, e] of sum) {
-      const from = x instanceof Agent ? x.f.chest() : x.chest, r = this.strike(a, x, e.n, s.air); hits.push([...v3(e.at), Math.round(r.n), r.dead ? 2 : e.head ? 1 : 0]);
-      if (a.augs.has('frost')) { if (x instanceof Agent) x.f.slowT = 1.5; else x.slowT = 1.5; }
-      if (e.head && a.augs.has('chain')) {
-        const near = this.foesOf(a).filter(f => f.x !== x && f.c.distanceTo(from) < 12 && this.world.sees(from, f.c)).sort((p, q) => p.c.distanceTo(from) - q.c.distanceTo(from)).slice(0, 2);
-        for (const f of near) { this.field({ t: 'chain', a: v3(from), b: v3(f.c) }); const k = this.strike(a, f.x, e.n * 0.6, s.air); hits.push([...v3(f.c), Math.round(k.n), k.dead ? 2 : 0]); }
-      }
-    }
-    if (hits.length) a.send({ t: 'hit', hits });
-    if (s.burst && a.augs.has('burst') && ends.length) this.blast(a, new V(...ends[0]), 3.2, 40, 'aug');
-    this.noise(a, 28);
+    if (hits.length) a.send({ t: 'hit', hits }); this.noise(a, 12);
   }
-  private foesOf(a: Agent) { return [...this.living.filter(x => x.team !== a.team).map(x => ({ x: x as Agent | Mech, c: x.f.chest() })), ...this.mechs.map(m => ({ x: m as Agent | Mech, c: m.chest }))]; }
-  private strike(a: Agent, x: Agent | Mech, base: number, air = false): { n: number; dead: boolean } {
-    if (x instanceof Agent) { if (!x.alive) return { n: 0, dead: false }; const m = x.f.mods, n = base * (!a.brain ? 1 : x.brain ? 0.55 : [0.6, 0.85, 1][this.opts.diff]) * this.damageMul(a, { hp: x.hp, max: m.hp, full: x.hp >= m.hp && x.shield >= m.shield }, air), dealt = this.hurt(x, n, a.f.pos, a, null); this.reward(a, dealt); return { n: x.invul > 0 && !dealt ? 0 : n, dead: !x.alive }; }
-    if (x.hp <= 0) return { n: 0, dead: false }; const n = base * this.damageMul(a, { hp: x.hp, max: x.maxHp, full: x.hp >= x.maxHp }, air); this.reward(a, Math.min(n, x.hp)); x.hp -= n; x.alert(a.f.pos); if (x.hp <= 0) this.killMech(x, a); return { n, dead: x.hp <= 0 };
+  /** 直线弹道的起手：k 1 普攻 2 三重低语 */
+  private cast(a: Agent, c: Cmd, k: number) {
+    const f = a.f, lamp = f.hero === 'lantern', S = lamp ? SPELL.lantern : SPELL.binder, base = f.forward(), n = f.mods.twin ? 2 : 1, up = new V(0, 1, 0), eye = f.eye(), tg = this.homing(a, eye, base);
+    for (let i = 0; i < n; i++) { const off = (k === 2 ? (f.queue - 1) * 0.055 : 0) + (n > 1 ? (i - 0.5) * 0.05 : 0), o: Orb = { n: a.id * 1e7 + (c.q % 1e6) * 4 + i, k: lamp ? 2 : k === 2 ? 1 : 0, team: a.team, by: a, mon: null, p: eye.clone().addScaledVector(base, 0.5), d: base.clone().applyAxisAngle(up, off), speed: S.speed * f.mods.reach, life: S.life, dmg: k === 2 ? SPELL.whisper.dmg : S.dmg, turn: k === 2 ? S.turn * 1.6 : S.turn, tg }; this.orbs.push(o); this.field({ t: 'orb', n: o.n, id: a.id, k: o.k, p: v3(o.p), v: v3(o.d.clone().multiplyScalar(o.speed)), tg }, a); }
+    this.field({ t: 'act', id: a.id, k: 'cast', n: k }, a); this.noise(a, 20);
   }
-  private reward(a: Agent, dealt: number) { const m = a.f.mods; if (a.f.ultT <= 0) a.f.ult = Math.min(1, a.f.ult + (dealt / PLAYER.ultCharge) * m.ultRate); if (a.augs.has('leech') && a.alive) a.hp = Math.min(m.hp, a.hp + dealt * 0.08); }
-  /** 对特工造成伤害，返回实际扣除量 */
-  private hurt(x: Agent, n: number, from: THREE.Vector3, by: Agent | null, mech: Mech | null, reflect = false): number {
-    if (!x.alive || x.invul > 0) return 0; let left = n; x.sinceHit = 0; x.medT = 0; for (const k of ['shield', 'armor', 'hp'] as const) { const d = Math.min(x[k], left); x[k] -= d; left -= d; }
-    x.send({ t: 'hurt', p: v3(from), n: Math.round(n) }); if (by) x.lastFoe = by.id; else if (mech) x.lastFoe = mech.id;
-    if (!reflect && x.augs.has('thorns')) { if (by) this.hurt(by, n * 0.25, x.f.pos, x, null, true); else if (mech) { mech.hp -= n * 0.25; if (mech.hp <= 0) this.killMech(mech, x); } }
-    if (x.hp > 0 || !x.alive) return n - left;
-    if (x.augs.has('phoenix') && x.phoenix) { x.phoenix = false; x.hp = x.f.mods.hp * 0.6; x.invul = 1.5; this.field({ t: 'fx', k: 'phoenix', p: v3(x.f.pos), id: x.id }); return n - left; }
-    this.eliminate(x, by, mech ? `被${mech.def.name}击倒` : by ? `被 ${by.name} 击倒` : '阵亡'); return n - left;
+  private homing(a: Agent, eye: THREE.Vector3, f: THREE.Vector3) { let best = 0, bs = 0.985; for (const t of this.foesOf(a.team)) { if (t.x instanceof Agent && t.x.f.cloakT > 0) continue; const d = t.c.clone().sub(eye), l = d.length(); if (l > 45) continue; const s = d.dot(f) / l; if (s > bs && this.world.sees(eye, t.c)) { bs = s; best = t.x.id; } } return best; }
+  private unit(id: number): Unit | null { return this.agents.find(a => a.id === id && a.alive) ?? this.monsters.find(m => m.id === id) ?? null; }
+  private moveOrbs() {
+    const to = new V(); this.orbs = this.orbs.filter(o => {
+      o.life -= STEP; const t = o.tg ? this.unit(o.tg) : null; if (t && o.turn > 0) { to.copy(t instanceof Agent ? t.f.chest() : t.chest).sub(o.p).normalize(); if (to.dot(o.d) > 0.2) o.d.lerp(to, Math.min(1, o.turn * STEP * 2.2)).normalize(); }
+      let len = o.speed * STEP; const wall = this.world.ray(o.p, o.d, len), w = this.blockedBy(o.team, o.p, o.d, wall?.t ?? len); let who: Unit | null = null; if (wall) len = wall.t; if (w) len = Math.min(len, w.t);
+      for (const f of this.foesOf(o.team)) { const h = rayBody(f.p, f.s, o.p, o.d, 0.12); if (h !== null && h <= len) { len = h; who = f.x; } } if (o.k === 2 && o.by) for (const x of this.living) if (x.team === o.team && x !== o.by && x.hp < x.f.mods.hp) { const h = rayBody(x.f.pos, 1, o.p, o.d, 0.2); if (h !== null && h <= len) { len = h; who = x; } }
+      o.p.addScaledVector(o.d, len); if (!who && !wall && !w && o.life > 0) return true; const at = v3(o.p), src = o.by ?? o.mon, end = () => this.field({ t: 'orbEnd', n: o.n, p: at });
+      if (!who) { if (w && !wall) this.hitWall(w.wall, o.dmg); end(); return false; }
+      if (who instanceof Agent && who.team === o.team) { who.hp = Math.min(who.f.mods.hp, who.hp + o.dmg); o.by!.send({ t: 'hit', hits: [[...at, Math.round(o.dmg), 4]] }); who.send({ t: 'fx', k: 'heal', p: at, id: who.id }); end(); return false; }
+      if (who instanceof Agent && this.guard(who, o.p) === 2) { o.team = who.team; o.by = who; o.mon = null; if (src) o.d.copy(src instanceof Agent ? src.f.chest() : src.chest).sub(o.p).normalize(); else o.d.negate(); o.tg = src?.id ?? 0; o.turn = 0.8; o.life = 1.6; o.dmg *= 1.5; o.speed *= 1.25; o.n = this.uid++; end(); this.field({ t: 'fx', k: 'parry', p: at, id: who.id }); this.field({ t: 'orb', n: o.n, id: who.id, k: o.k, p: at, v: v3(o.d.clone().multiplyScalar(o.speed)), tg: o.tg }); return true; } // 弹回法术
+      if (o.by) { const r = this.strike(o.by, who, o.dmg, o.p); o.by.send({ t: 'hit', hits: [[...at, Math.round(r.n), r.dead ? 2 : r.guard ? 3 : o.k === 1 ? 1 : 0]] }); if (!r.dead) this.stagger(who, who instanceof Monster ? 0.1 : 0); } else if (who instanceof Agent && o.mon) { this.hurt(who, o.dmg, o.p, null, o.mon); this.scare(who, o.k === 4 ? 6 : 3); } end(); return false;
+    });
+  }
+  /** 0 未格挡 1 格挡 2 弹反 */
+  private guard(x: Agent, from: THREE.Vector3): 0 | 1 | 2 { if (!x.f.blocking) return 0; const dx = from.x - x.f.pos.x, dz = from.z - x.f.pos.z, l = Math.hypot(dx, dz) || 1; if ((-dx * Math.sin(x.f.yaw) - dz * Math.cos(x.f.yaw)) / l < 0.15) return 0; return x.f.parrying ? 2 : 1; }
+  private strike(a: Agent, x: Unit, base: number, from?: THREE.Vector3): { n: number; dead: boolean; guard: boolean } {
+    a.hits++; const echo = !this.nested; let res: { n: number; dead: boolean; guard: boolean };
+    if (x instanceof Agent) { if (!x.alive) return { n: 0, dead: false, guard: false }; const m = x.f.mods, g = this.guard(x, from ?? a.f.pos), n = base * (!a.brain ? 1 : x.brain ? 0.55 : [0.6, 0.85, 1][this.opts.diff]) * this.damageMul(a, { hp: x.hp, max: m.hp, full: x.hp >= m.hp && x.shield >= m.shield }), dealt = this.hurt(x, n, from ?? a.f.pos, a, null); this.reward(a, dealt); res = { n: g === 2 || (x.invul > 0 && !dealt) ? 0 : g ? n * 0.3 : n, dead: !x.alive, guard: g > 0 }; if (a.augs.has('frost')) x.f.slowT = 1.5; }
+    else { if (x.hp <= 0) return { n: 0, dead: false, guard: false }; const n = base * this.damageMul(a, { hp: x.hp, max: x.maxHp, full: x.hp >= x.maxHp }); this.reward(a, Math.min(n, x.hp)); x.hp -= n; x.alert(a.f.pos); if (a.augs.has('frost')) x.slowT = 1.5; if (x.hp <= 0) this.slay(x, a); res = { n, dead: x.hp <= 0, guard: false }; }
+    if (echo && a.alive) { this.nested = true; const c = x instanceof Agent ? x.f.chest() : x.chest;
+      if (a.augs.has('chain') && a.hits % 4 === 0) { const near = this.foesOf(a.team).filter(f => f.x !== x && f.c.distanceTo(c) < 10 && this.world.sees(c, f.c)).sort((p, q) => p.c.distanceTo(c) - q.c.distanceTo(c)).slice(0, 2); for (const f of near) { this.field({ t: 'chain', a: v3(c), b: v3(f.c) }); const k = this.strike(a, f.x, base * 0.6); a.send({ t: 'hit', hits: [[...v3(f.c), Math.round(k.n), k.dead ? 2 : 0]] }); } }
+      if (a.augs.has('tentacle') && a.hits % 6 === 0) this.addZone('tent', a, new V(c.x, this.floorAt(c), c.z), 2.4, 1.6); this.nested = false; }
+    return res;
+  }
+  private nested = false;
+  private reward(a: Agent, dealt: number) { const m = a.f.mods; if (a.f.ultT <= 0) a.f.ult = Math.min(1, a.f.ult + (dealt / PLAYER.ultCharge) * m.ultRate); const k = (a.augs.has('leech') ? 0.08 : 0) + (a.f.hunting ? 0.4 : 0); if (k && a.alive) a.hp = Math.min(m.hp, a.hp + dealt * k); }
+  private scare(a: Agent, n: number) { a.san = Math.max(0, a.san - n * a.f.mods.calm); }
+  /** 对调查员造成伤害，返回实际扣除量 */
+  private hurt(x: Agent, n: number, from: THREE.Vector3, by: Agent | null, mon: Monster | null, reflect = false): number {
+    if (!x.alive || x.invul > 0) return 0; const g = reflect ? 0 : this.guard(x, from);
+    if (g === 2) { x.send({ t: 'hurt', p: v3(from), n: 0, b: 2 }); this.field({ t: 'fx', k: 'parry', p: v3(x.f.chest()), id: x.id }); if (by && by.f.pos.distanceTo(x.f.pos) < 5) this.stagger(by, 0.75); if (mon) mon.stagger(1.4); x.f.atkCd = 0; x.f.ult = Math.min(1, x.f.ult + 0.04); return 0; }
+    if (g) n *= 0.3; let left = n; x.sinceHit = 0; x.medT = 0; for (const k of ['shield', 'armor', 'hp'] as const) { const d = Math.min(x[k], left); x[k] -= d; left -= d; } x.send({ t: 'hurt', p: v3(from), n: Math.round(n), b: g }); if (by) x.lastFoe = by.id; else if (mon) x.lastFoe = mon.id;
+    if (!reflect && x.augs.has('thorns')) { if (by) this.hurt(by, n * 0.25, x.f.pos, x, null, true); else if (mon) { mon.hp -= n * 0.25; if (mon.hp <= 0) this.slay(mon, x); } } if (x.hp > 0 || !x.alive) return n - left;
+    if (x.augs.has('phoenix') && x.phoenix) { x.phoenix = false; x.hp = x.f.mods.hp * 0.6; x.invul = 1.5; this.field({ t: 'fx', k: 'phoenix', p: v3(x.f.pos), id: x.id }); return n - left; } this.eliminate(x, by, mon ? `被${mon.def.name}撕碎` : by ? `被 ${by.name} 击倒` : '死于疯狂'); return n - left;
   }
   private onKill(a: Agent, at: THREE.Vector3) {
-    a.f.addAmmo(1); if (a.augs.has('reclaim')) a.f.ammo.forEach((x, i) => { x.mag = a.f.magOf(i); }); if (a.augs.has('midas')) { let id = 'scrap'; while (ITEMS[id].rarity < 1) id = rollLoot(2, 1)[0]; this.spill('点金之物', 2, at.clone().add(new V(0.7, -at.y, 0.7)), [id]); }
-    if (a.augs.has('boom')) this.blast(a, at, 4.5, 55, 'aug');
+    if (a.f.hunting) { a.f.shift = a.f.mods.shiftMax; a.f.shiftCd = 0; } if (a.augs.has('midas')) { let id = 'gear'; while (ITEMS[id].rarity < 1) id = rollLoot(2, 1)[0]; this.spill('黄衣赠礼', 2, at.clone().add(new V(0.7, -at.y, 0.7)), [id]); }
+    if (a.augs.has('boom')) this.blast(a, at, 4.5, 60, 'corpse');
   }
-  private killMech(m: Mech, a: Agent) {
-    const i = this.mechs.indexOf(m); if (i < 0) return; this.mechs.splice(i, 1); a.mechs++; this.field({ t: 'mechGone', id: m.id, p: v3(m.pos), kind: MECH_IDS.indexOf(m.kind) });
-    const boss = m.kind === 'boss', ids = boss ? [...rollLoot(3, 4), 'hex'] : Math.random() < 0.75 ? rollLoot(Math.min(2, m.def.tier + Math.floor(this.threat / 2)), 1 + m.def.tier) : []; this.spill(`${m.def.name}残骸`, boss ? 3 : m.def.tier, m.pos, ids);
-    if (boss) this.field({ t: 'note', m: `${a.name} 摧毁了守护者！`, c: '#ffcf6b', big: true }); this.gainXp(a, m.def.xp); this.onKill(a, m.chest);
+  private slay(m: Monster, a: Agent) {
+    const i = this.monsters.indexOf(m); if (i < 0) return; this.monsters.splice(i, 1); a.mons++; this.field({ t: 'monGone', id: m.id, p: v3(m.pos), kind: MONSTER_IDS.indexOf(m.kind) }); const ids = m.boss ? [...rollLoot(3, 4), 'tome'] : Math.random() < 0.7 ? rollLoot(Math.min(2, m.def.tier + Math.floor(this.threat / 2)), 1 + m.def.tier) : [];
+    this.spill(`${m.def.name}的遗骸`, m.boss ? 3 : m.def.tier, m.pos, ids); if (m.boss) this.field({ t: 'note', m: `${a.name} 放逐了修格斯！`, c: '#e8c06b', big: true }); this.gainXp(a, m.def.xp); this.onKill(a, m.chest);
   }
   private eliminate(x: Agent, by: Agent | null, reason: string) {
     if (!x.alive) return; const pos = x.f.pos.clone(), g = x.gear; x.killer = by;
-    const drop: (string | Item)[] = [...x.bag, ...g.w.filter(w => !isFree(w)), ...(g.pack ? [g.pack] : [])]; if (g.armor && x.armor > 5) drop.push([this.uid++, g.armor, Math.round(x.armor)]);
+    const drop: (string | Item)[] = [...x.bag, ...g.c.filter(c => c !== null), ...(g.pack ? [g.pack] : [])]; if (g.armor && x.armor > 5) drop.push([this.uid++, g.armor, Math.round(x.armor)]);
     this.settle(x, false, reason); if (by) { by.kills++; this.gainXp(by, 110); }
-    this.spill(`${x.name}的背包`, 2, new V(pos.x, Math.max(0, this.floorAt(pos)), pos.z), drop);
-    for (const a of this.agents) if (a !== x) a.send({ t: 'gone', id: x.id, how: 'dead', p: v3(pos), a: by?.name ?? '', b: x.name, g: by ? by.gear.w[by.f.wi] : '', you: a === by ? 1 : 0 }); if (by) this.onKill(by, pos.clone().setY(pos.y + 1));
+    this.spill(`${x.name}的遗物`, 2, new V(pos.x, Math.max(0, this.floorAt(pos)), pos.z), drop);
+    for (const a of this.agents) if (a !== x) a.send({ t: 'gone', id: x.id, how: 'dead', p: v3(pos), a: by?.name ?? '', b: x.name, h: by ? by.f.hero : '', you: a === by ? 1 : 0 }); if (by) this.onKill(by, pos.clone().setY(pos.y + 1));
   }
   private floorAt(p: THREE.Vector3) { const h = this.world.ray(new V(p.x, p.y + 0.5, p.z), new V(0, -1, 0), 20); return h ? p.y + 0.5 - h.t : 0; }
   private settle(x: Agent, win: boolean, reason: string) {
     x.alive = false; x.state = win ? 'out' : 'dead'; x.open = null; x.queue = []; let s: Settle | null = null; const time = MATCH.time - this.left;
-    if (x.member) { s = endRaid(x.member.profile, { win, kills: x.kills, mechs: x.mechs, gear: x.gear, bag: x.bag.map(i => i[1]), time }); this.onSave(x.member); x.send({ t: 'profile', p: x.member.profile }); }
-    x.send({ t: 'over', win, reason, items: x.bag.map(i => i[1]), kills: x.kills, mechs: x.mechs, time, augs: [...x.augs], settle: s }); this.lobby();
+    if (x.member) { s = endRaid(x.member.profile, { win, kills: x.kills, mons: x.mons, gear: x.gear, bag: x.bag.map(i => i[1]), time }); this.onSave(x.member); x.send({ t: 'profile', p: x.member.profile }); }
+    x.send({ t: 'over', win, reason, items: x.bag.map(i => i[1]), kills: x.kills, mons: x.mons, time, augs: [...x.augs], settle: s }); this.lobby();
   }
-  private noise(a: Agent, r: number) { for (const m of this.mechs) if (m.state === 'patrol' && Math.hypot(m.pos.x - a.f.pos.x, m.pos.z - a.f.pos.z) < r) m.alert(a.f.pos); }
-  private blast(by: Agent, p: THREE.Vector3, r: number, dmg: number, k: 'nade' | 'aug' | 'slam', n = 0) {
-    this.field({ t: 'boom', n, p: v3(p), r, k }); const hits: [number, number, number, number, number][] = [];
-    for (const { x, c } of this.foesOf(by)) { const d = c.distanceTo(p); if (d >= r || !this.world.sees(p, c)) continue; const e = this.strike(by, x, dmg * (1 - (d / r) * 0.6)); hits.push([...v3(c), Math.round(e.n), e.dead ? 2 : 0]); if (k === 'slam' && x instanceof Agent && x.alive) { const dir = x.f.pos.clone().sub(by.f.pos).setY(0).normalize(); x.f.vel.set(dir.x * 7, 9, dir.z * 7); x.f.grounded = false; } }
+  private noise(a: Agent, r: number) { for (const m of this.monsters) if (m.state === 'patrol' && Math.hypot(m.pos.x - a.f.pos.x, m.pos.z - a.f.pos.z) < r) m.alert(a.f.pos); }
+  private blast(by: Agent, p: THREE.Vector3, r: number, dmg: number, k: 'corpse' | 'slam') {
+    this.field({ t: 'boom', p: v3(p), r, k }); const hits: [number, number, number, number, number][] = [];
+    for (const { x, c } of this.foesOf(by.team)) { const d = c.distanceTo(p); if (d >= r || !this.world.sees(p, c)) continue; const e = this.strike(by, x, dmg * (1 - (d / r) * 0.6)); hits.push([...v3(c), Math.round(e.n), e.dead ? 2 : 0]); if (k === 'slam' && !e.dead) { this.push(x, c.x - p.x, c.z - p.z, 13, by, 8); this.stagger(x, 0.6); } }
     if (hits.length) by.send({ t: 'hit', hits });
   }
 
   // ---------- 技能 ----------
+  private addZone(k: ZoneKind, a: Agent, p: THREE.Vector3, r: number, left: number) { const z: Zone = { id: this.uid++, k, team: a.team, by: a, p, r, left, tick: 0, age: 0 }; this.zones.push(z); for (const x of this.agents) x.send({ t: 'zone', z: this.zoneInfo(z, x) }); }
+  /** 准星指向的地面位置 */
+  private aimSpot(a: Agent, max: number) { const e = a.f.eye(), f = a.f.forward(), h = this.world.ray(e, f, max), p = e.addScaledVector(f, Math.max(0.5, (h?.t ?? max) - 0.4)); p.y = this.floorAt(p); return p; }
   private useSkill(a: Agent) {
-    const f = a.f;
-    if (f.agent === 'gale') { const g: Nade = { n: this.uid++, by: a, p: f.eye(), v: f.forward().multiplyScalar(27).add(new V(0, 2.5, 0)), life: 3 }; this.nades.push(g); this.field({ t: 'nade', n: g.n, p: v3(g.p), v: v3(g.v) }); }
-    if (f.agent === 'aegis') { const p = f.pos.clone().add(new V(-Math.sin(f.yaw) * 2, 0, -Math.cos(f.yaw) * 2)), w: Wall = { id: this.uid++, team: a.team, p, yaw: f.yaw, hp: WALL.hp, left: WALL.time }; this.walls.push(w); for (const x of this.agents) x.send({ t: 'wall', w: this.wallInfo(w, x) }); }
-    if (f.agent === 'spring') { const z: Zone = { id: this.uid++, team: a.team, by: a, p: f.pos.clone(), r: 4.5, left: 6 }; this.zones.push(z); for (const x of this.agents) x.send({ t: 'zone', z: this.zoneInfo(z, x) }); }
+    const f = a.f; this.field({ t: 'act', id: a.id, k: 'skill', n: 0 }, a);
+    if (f.hero === 'warden') { a.hp = Math.max(1, a.hp - 25); a.send({ t: 'fx', k: 'mad', p: v3(f.pos), id: a.id }); }
+    if (f.hero === 'rivet') { const p = f.pos.clone().add(new V(-Math.sin(f.yaw) * 2, 0, -Math.cos(f.yaw) * 2)), w: Wall = { id: this.uid++, team: a.team, p, yaw: f.yaw, hp: WALL.hp, left: WALL.time }; this.walls.push(w); for (const x of this.agents) x.send({ t: 'wall', w: this.wallInfo(w, x) }); }
+    if (f.hero === 'binder') { this.scare(a, 5); this.addZone('tent', a, this.aimSpot(a, 24), 3.6, 3.6); } if (f.hero === 'lantern') this.addZone('light', a, f.pos.clone(), 5.2, 7);
   }
   private useUlt(a: Agent) {
     const f = a.f; this.field({ t: 'fx', k: 'ult', p: v3(f.pos), id: a.id });
-    if (f.agent === 'aegis') this.blast(a, f.chest(), 9, 150, 'slam');
-    if (f.agent === 'spring') for (const x of this.living) if (x.team === a.team && x.f.pos.distanceTo(f.pos) < 14) { x.hp = x.f.mods.hp; x.shield = x.f.mods.shield; x.invul = 2.5; this.field({ t: 'fx', k: 'pulse', p: v3(x.f.pos), id: x.id }); }
+    if (f.hero === 'rivet') this.blast(a, f.chest(), 9, 150, 'slam'); if (f.hero === 'binder') { this.scare(a, 12); const p = this.aimSpot(a, 16); p.y += 2; this.addZone('eye', a, p, 8.5, 4); }
+    if (f.hero === 'lantern') { for (const x of this.living) if (x.team === a.team && x.f.pos.distanceTo(f.pos) < 15) { x.hp = x.f.mods.hp; x.shield = x.f.mods.shield; x.san = 100; x.invul = 2; this.field({ t: 'fx', k: 'pulse', p: v3(x.f.pos), id: x.id }); } for (const m of this.monsters) if (m.pos.distanceTo(f.pos) < 13) m.stagger(2.5); }
+  }
+  private beam(a: Agent) {
+    const e = a.f.eye(), f = a.f.forward(), S = SPELL.beam; let best: Unit | null = null, bs = 0.965, at = e; for (const x of this.living) { if (x === a || x.team !== a.team || x.hp >= x.f.mods.hp) continue; const c = x.f.chest(), d = c.clone().sub(e), l = d.length(), s = d.dot(f) / l + 0.02; if (l < S.range && s > bs && this.world.sees(e, c)) { bs = s; best = x; at = c; } } for (const t of this.foesOf(a.team)) { const d = t.c.clone().sub(e), l = d.length(), s = d.dot(f) / l; if (l < S.range && s > bs && this.world.sees(e, t.c)) { bs = s; best = t.x; at = t.c; } }
+    if (!best) return; const ally = best instanceof Agent && best.team === a.team; if (ally) (best as Agent).hp = Math.min((best as Agent).f.mods.hp, (best as Agent).hp + S.heal * STEP); if (++a.beamT % 8) return; this.field({ t: 'beam', id: a.id, to: v3(at), heal: ally }); if (ally) { a.f.ult = Math.min(1, a.f.ult + 0.004); return; } const r = this.strike(a, best, S.dmg * STEP * 8); a.send({ t: 'hit', hits: [[...v3(at), Math.round(r.n), r.dead ? 2 : 0]] });
+  }
+  /** 蒸汽冲拳途中撞到的第一个敌人 */
+  private punch(a: Agent) {
+    const f = a.f, e = f.chest(); for (const t of this.foesOf(a.team)) { const d = t.c.clone().sub(e); if (Math.hypot(d.x, d.z) > 1.5 + 0.4 * t.s || Math.abs(d.y) > 2 * t.s || d.x * f.mx + d.z * f.mz < -0.3) continue; const r = this.strike(a, t.x, SPELL.punch.dmg + SPELL.punch.bonus * f.my); a.send({ t: 'hit', hits: [[...v3(t.c), Math.round(r.n), r.dead ? 2 : 1]] }); if (!r.dead) { this.push(t.x, f.mx, f.mz, 14 + 9 * f.my, a, 4); this.stagger(t.x, 0.4); if (t.x instanceof Monster) t.x.slammedBy = a; } f.moveT = 0; f.moveK = 0; f.vel.multiplyScalar(0.2); this.field({ t: 'boom', p: v3(t.c), r: 2, k: 'wall' }); return; }
   }
   private wallInfo(w: Wall, a: Agent): WallInfo { return { id: w.id, p: v3(w.p), yaw: w.yaw, ally: w.team === a.team, hp: w.hp / WALL.hp, left: w.left }; }
-  private zoneInfo(z: Zone, a: Agent): ZoneInfo { return { id: z.id, p: v3(z.p), r: z.r, left: z.left, ally: z.team === a.team }; }
+  private zoneInfo(z: Zone, a: Agent): ZoneInfo { return { id: z.id, k: z.k, p: v3(z.p), r: z.r, left: z.left, ally: z.team === a.team }; }
 
   // ---------- 主循环：固定 60 次/秒 ----------
   tick() {
@@ -281,7 +305,7 @@ export class Room {
       else { a.credit = Math.min(15, a.credit + 1); while (a.queue.length && a.credit >= 1 && a.alive) { a.credit--; this.run(a, a.queue.shift()!); } } // 每 tick 一步的额度：可补抖动，不能靠多发输入加速
       if (!a.alive) continue; a.track.push({ ts: this.time, p: a.f.pos.clone() }); if (a.track.length > 40) a.track.shift(); this.upkeep(a);
     }
-    this.moveMechs(); this.moveNades(); this.moveBolts(); this.fields(); this.reveal(); this.director(); this.reinforce();
+    this.moveMonsters(); this.moveOrbs(); this.fields(); this.reveal(); this.director(); this.reinforce();
     if ((this.left -= STEP) <= 0) for (const a of this.living) this.eliminate(a, null, '行动超时，未能撤离');
     if (this.over()) { this.finish(); return; }
     this.world.physics.step(); if (this.ticks % 2 === 0) this.snapshot();
@@ -289,55 +313,47 @@ export class Room {
   /** 没有真人存活时结束对局；平衡模拟会覆盖它 */
   protected over() { return !this.agents.some(a => a.member && a.alive); }
   private run(a: Agent, c: Cmd) {
-    const r = a.f.step(c); a.ack = c.q; if (r.shot) { a.medT = 0; this.shoot(a, c, r.shot); } if (!a.alive) return; if (r.skill) this.useSkill(a); if (r.ult) this.useUlt(a);
-    if (c.b & BTN.med) this.medicate(a, 'med'); if (c.b & BTN.cell) this.medicate(a, 'cell');
+    const f = a.f, r = f.step(c); a.ack = c.q; if (r.swing >= 0) { a.medT = 0; this.field({ t: 'act', id: a.id, k: 'swing', n: r.swing }, a); } if (r.strike >= 0) this.swing(a, c, r.strike); if (r.volley) this.scare(a, SPELL.whisper.san); if (r.cast) { a.medT = 0; this.cast(a, c, r.cast); } if (r.beam) { a.medT = 0; this.beam(a); } if (r.punch) this.field({ t: 'act', id: a.id, k: 'punch', n: 0 }, a);
+    if (r.shift) this.field({ t: 'act', id: a.id, k: 'shift', n: 0, p: v3(r.blink ?? new V(f.mx, f.my, f.mz)) }, a); if (!a.alive) return; if (f.moveK === MOVE.punch) this.punch(a); if (r.skill) this.useSkill(a); if (r.ult) this.useUlt(a); if (c.b & BTN.med) this.medicate(a, 'med'); if (c.b & BTN.tonic) this.medicate(a, 'tonic');
   }
   private upkeep(a: Agent) {
     const m = a.f.mods, p = a.f.pos; a.sinceHit += STEP; a.invul = Math.max(0, a.invul - STEP); if (a.sinceHit > m.shieldDelay) a.shield = Math.min(m.shield, a.shield + PLAYER.shieldRegen * STEP); if (a.f.ultT <= 0) a.f.ult = Math.min(1, a.f.ult + PLAYER.ultPassive * STEP * m.ultRate);
     if (a.medT > 0 && (a.medT -= STEP) <= 0) {
-      a.medT = 0; const i = a.bag.findIndex(x => ITEMS[x[1]].kind === a.medKind); if (i >= 0) { a.bag.splice(i, 1); if (a.medKind === 'med') a.hp = Math.min(m.hp, a.hp + PLAYER.medHeal * m.medHeal); else { a.shield = m.shield; a.armor = Math.min(a.armorMax, a.armor + PLAYER.cellArmor * m.medHeal); } a.send({ t: 'fx', k: 'heal', p: v3(p), id: a.id }); this.sendInv(a); }
+      a.medT = 0; const i = a.bag.findIndex(x => ITEMS[x[1]].kind === a.medKind); if (i >= 0) { a.bag.splice(i, 1); if (a.medKind === 'med') a.hp = Math.min(m.hp, a.hp + PLAYER.medHeal * m.medHeal); else a.san = Math.min(100, a.san + PLAYER.tonicSan * m.medHeal); a.send({ t: 'fx', k: 'heal', p: v3(p), id: a.id }); this.sendInv(a); }
     }
+    // 理智：黑暗、怪物和禁忌遗物会消耗它，灯光能让人平静
+    let near = 0; for (const q of this.monsters) { const d = q.pos.distanceTo(p); if (d < SANITY.nearDist) near = Math.max(near, q.def.fear * (1 - d / SANITY.nearDist)); } a.dread = near; const lit = this.world.lit(p.x, p.z), bad = (SANITY.drain * (lit ? 0 : 1) + near * SANITY.near + madness(a.bag.map(i => i[1])) / 60) * m.calm; a.san = clamp(a.san + ((lit && near < 0.3 ? SANITY.light : 0) - bad) * STEP, 0, 100); if (a.san <= 0) { a.hp -= SANITY.broken * STEP; if (a.hp <= 0) { a.hp = 0.01; this.hurt(a, 1, p, null, null, true); if (!a.alive) return; } }
+    if (a.slam) { const v = a.f.vel, e = a.f.chest(), d = new V(v.x, 0, v.z), l = d.length(); if ((a.slam.t -= STEP) <= 0 || l < 3) a.slam = null; else if (this.world.ray(e, d.divideScalar(l), 0.75)) { const by = a.slam.by; a.slam = null; this.field({ t: 'boom', p: v3(e), r: 2.4, k: 'wall' }); const r = this.strike(by, a, SPELL.punch.wall); by.send({ t: 'hit', hits: [[...v3(e), Math.round(r.n), r.dead ? 2 : 1]] }); if (a.alive) this.stagger(a, 0.8); else return; } }
+    if (p.y < -2.5) { const q = this.world.shore(p); a.f.teleport(q.x, 0.1, q.z); a.f.vel.set(0, 0, 0); this.scare(a, 18); a.send({ t: 'note', m: '有什么东西把你从海里推了上来……', c: '#7fb0c0' }); this.hurt(a, 30, p, null, null, true); if (!a.alive) return; }
     if (a.open && !this.reach(a, a.open)) { a.open = null; a.send({ t: 'shut' }); }
     const i = this.extractOpen ? this.extracts.findIndex(e => Math.hypot(e.x - p.x, e.z - p.z) < MATCH.extractRadius) : -1; if (i < 0) { a.extractT = Math.max(0, a.extractT - STEP * 2); return; }
     if (this.time - a.warned > 25000) { a.warned = this.time; for (const x of this.agents) if (x !== a) x.send({ t: 'note', m: x.team === a.team ? `${a.name} 正在撤离点 ${'ABC'[i]} 撤离` : `有人正在撤离点 ${'ABC'[i]} 撤离！`, c: '#ff8a7a' }); if (a.member) this.ambush(this.extracts[i], a); }
     if ((a.extractT += STEP) < MATCH.extractHold * m.extract) return;
-    this.settle(a, true, `从撤离点 ${'ABC'[i]} 安全撤离`); for (const x of this.agents) if (x !== a) x.send({ t: 'gone', id: a.id, how: 'out', p: v3(p), a: '', b: a.name, g: '', you: 0 });
+    this.settle(a, true, `从撤离点 ${'ABC'[i]} 安全撤离`); for (const x of this.agents) if (x !== a) x.send({ t: 'gone', id: a.id, how: 'out', p: v3(p), a: '', b: a.name, h: '', you: 0 });
   }
 
-  // ---------- 机兵、弹道、场地效果 ----------
-  private spawnMech(kind: MechId, home: { x: number; z: number }, roam: number, near = roam) { const p = this.world.nav.randomNear(home.x, home.z, 0, near) ?? home, m = new Mech(this.uid++, kind, p, home, roam, 1 + this.threat * THREAT.hp, 1 + this.threat * THREAT.damage); this.mechs.push(m); return m; }
-  private readonly ctx: MechCtx = {
+  // ---------- 怪物与场地效果 ----------
+  private spawn(kind: MonsterId, home: { x: number; z: number }, roam: number, near = roam) { const p = this.world.nav.randomNear(home.x, home.z, 0, near) ?? home, m = new Monster(this.uid++, kind, p, home, roam, 1 + this.threat * THREAT.hp, 1 + this.threat * THREAT.damage); this.monsters.push(m); return m; }
+  private readonly ctx: MonsterCtx = {
     world: this.world, prey: [],
-    bolt: (m, from, dir) => { const b: Bolt = { n: this.uid++, by: m, p: from, d: dir, speed: m.def.bolt, life: 2.2, rocket: false }; this.bolts.push(b); this.field({ t: 'bolt', n: b.n, p: v3(from), v: v3(dir.clone().multiplyScalar(b.speed)), k: m.kind === 'sniper' ? 1 : 0 }); },
-    rocket: (m, from, to) => { for (const a of [-0.18, 0, 0.18]) { const d = to.clone().sub(from).normalize().applyAxisAngle(new V(0, 1, 0), a), b: Bolt = { n: this.uid++, by: m, p: from.clone(), d, speed: 17, life: 4, rocket: true }; this.bolts.push(b); this.field({ t: 'bolt', n: b.n, p: v3(from), v: v3(d.clone().multiplyScalar(17)), k: 2 }); } },
-    stomp: m => { this.field({ t: 'boom', n: 0, p: v3(m.pos), r: 8, k: 'slam' }); for (const a of this.living) if (a.f.pos.distanceTo(m.pos) < 8 && a.f.grounded) { this.hurt(a, 45 * m.damageMul, m.pos, null, m); const d = a.f.pos.clone().sub(m.pos).setY(0).normalize(); a.f.vel.set(d.x * 8, 7, d.z * 8); a.f.grounded = false; } },
+    claw: m => { const reach = m.def.melee; if (m.kind !== 'deep') this.field({ t: 'boom', p: v3(m.pos.clone().add(new V(Math.sin(m.yaw) * reach * 0.55, 0, Math.cos(m.yaw) * reach * 0.55))), r: reach * 0.75, k: 'wall' }); for (const a of this.living) { const dx = a.f.pos.x - m.pos.x, dz = a.f.pos.z - m.pos.z, d = Math.hypot(dx, dz); if (d > reach + 0.4 || a.f.pos.y > 2.4 * m.def.scale || (d > 1.2 && (dx * Math.sin(m.yaw) + dz * Math.cos(m.yaw)) / d < 0.25) || !this.world.sees(m.chest, a.f.chest())) continue; const hp = a.sinceHit; this.hurt(a, m.def.damage * m.damageMul, m.pos, null, m); if (a.alive && a.sinceHit === 0 && hp >= 0) { this.scare(a, 5 * m.def.fear); if (m.kind !== 'deep') this.push(a, dx, dz, m.boss ? 12 : 8, null, 5); } } },
+    spit: (m, from, dir) => { const o: Orb = { n: this.uid++, k: m.boss ? 4 : 3, team: -1, by: null, mon: m, p: from, d: dir, speed: m.def.bolt, life: 2.4, dmg: (m.boss ? 24 : m.def.damage) * m.damageMul, turn: m.boss ? 0 : 0.5, tg: m.target }; this.orbs.push(o); this.field({ t: 'orb', n: o.n, id: m.id, k: o.k, p: v3(from), v: v3(dir.clone().multiplyScalar(o.speed)), tg: o.tg }); },
+    howl: m => { this.field({ t: 'boom', p: v3(m.pos), r: 14, k: 'howl' }); for (const a of this.living) { const d = m.pos.clone().sub(a.f.pos).setY(0), l = d.length(); if (l > 14 || !this.world.sees(m.eye, a.f.eye())) continue; this.scare(a, 14); if (l > 4) this.push(a, d.x, d.z, 9, null, 4); } }, // 尖啸：把周围的人拖向自己并重创理智
   };
-  private moveMechs() {
-    this.ctx.prey = this.living.map(a => ({ id: a.id, eye: a.f.eye(), loud: false, cloaked: a.f.cloakT > 0, detect: a.augs.has('greed') ? 1.25 : 1 }));
-    for (const m of [...this.mechs]) { if (m.hp <= 0) continue; m.update(STEP, this.ctx); m.track.push({ ts: this.time, p: m.pos.clone() }); if (m.track.length > 40) m.track.shift(); }
-  }
-  private moveBolts() {
-    const hit = new V(), seg = new THREE.Line3(), near = new V();
-    this.bolts = this.bolts.filter(b => {
-      let len = b.speed * STEP; b.life -= STEP; const wall = this.world.ray(b.p, b.d, len), w = this.blockedBy(-1, b.p, b.d, wall?.t ?? len); let end = !!wall || b.life <= 0; if (wall) len = wall.t; if (w) { len = w.t; end = true; this.hitWall(w.wall, b.by.def.damage * (b.rocket ? 4 : 1)); }
-      const to = b.p.clone().addScaledVector(b.d, len); seg.set(b.p, to); let victim: Agent | null = null;
-      for (const a of this.living) { const p = a.f.pos; hit.set(p.x, clamp(b.p.y, p.y + 0.3, p.y + 1.6), p.z); seg.closestPointToPoint(hit, true, near); if (near.distanceTo(hit) < 0.42) { victim = a; break; } }
-      b.p.copy(to); if (!victim && !end) return true;
-      if (b.rocket) { this.field({ t: 'boom', n: b.n, p: v3(b.p), r: 3.5, k: 'rocket' }); for (const a of this.living) { const d = a.f.chest().distanceTo(b.p); if (d < 3.5 && this.world.sees(b.p, a.f.chest())) this.hurt(a, 48 * b.by.damageMul * (1 - (d / 3.5) * 0.5), b.by.pos, null, b.by); } }
-      else { if (victim) this.hurt(victim, b.by.def.damage * b.by.damageMul, b.by.pos, null, b.by); if (victim || w) this.field({ t: 'boltEnd', n: b.n }); }
-      return false;
-    });
-  }
-  private moveNades() {
-    this.nades = this.nades.filter(g => {
-      g.v.y -= 12 * STEP; g.life -= STEP; const len = g.v.length() * STEP, dir = g.v.clone().normalize(); let t = this.world.ray(g.p, dir, len)?.t ?? Infinity; const w = this.blockedBy(g.by.team, g.p, dir, len); if (w) t = Math.min(t, w.t);
-      for (const a of this.living) if (a.team !== g.by.team) { const h = rayBody(a.f.pos, 1, g.p, dir); if (h && h.t <= len) t = Math.min(t, h.t); } for (const m of this.mechs) { const h = rayBody(m.pos, m.def.scale, g.p, dir); if (h && h.t <= len) t = Math.min(t, h.t); }
-      g.p.addScaledVector(dir, t === Infinity ? len : Math.max(0, t - 0.1)); if (t === Infinity && g.life > 0) return true; this.blast(g.by, g.p, PLAYER.nadeRadius, PLAYER.nadeDamage, 'nade', g.n); this.noise(g.by, 35); return false;
-    });
+  private moveMonsters() {
+    this.ctx.prey = this.living.map(a => ({ id: a.id, eye: a.f.eye(), cloaked: a.f.cloakT > 0 && !this.zones.some(z => z.k === 'light' && z.team !== a.team && z.p.distanceTo(a.f.pos) < z.r), detect: (a.augs.has('greed') ? 1.25 : 1) * (a.san < 30 ? 1.35 : 1) }));
+    for (const m of [...this.monsters]) { if (m.hp <= 0) continue; m.update(STEP, this.ctx); if (m.slammed) { m.slammed = false; const by = m.slammedBy; if (by?.alive) { this.field({ t: 'boom', p: v3(m.chest), r: 2.4, k: 'wall' }); const r = this.strike(by, m, SPELL.punch.wall); by.send({ t: 'hit', hits: [[...v3(m.chest), Math.round(r.n), r.dead ? 2 : 1]] }); m.stagger(1); } m.slammedBy = null; } m.track.push({ ts: this.time, p: m.pos.clone() }); if (m.track.length > 40) m.track.shift(); }
   }
   private fields() {
     this.walls = this.walls.filter(w => { w.left -= STEP; if (w.left > 0 && w.hp > 0) return true; this.field({ t: 'wallSet', id: w.id, hp: 0 }); return false; });
-    this.zones = this.zones.filter(z => { z.left -= STEP; for (const a of this.living) if (a.team === z.team && a.f.pos.distanceTo(z.p) < z.r) { const n = 22 * STEP; if (a.hp < a.f.mods.hp) a.hp = Math.min(a.f.mods.hp, a.hp + n); else a.shield = Math.min(a.f.mods.shield, a.shield + n); } return z.left > 0; });
+    const live = this.zones; this.zones = []; this.nested = true; // 持续伤害不触发“每第 N 次命中”类契约
+    const keep = live.filter(z => {
+      z.left -= STEP; z.age += STEP; const beat = (z.tick -= STEP) <= 0; if (beat) z.tick = 0.25;
+      if (z.k === 'light') for (const a of this.living) { if (a.f.pos.distanceTo(z.p) > z.r) continue; if (a.team === z.team) { a.hp = Math.min(a.f.mods.hp, a.hp + 20 * STEP); a.san = Math.min(100, a.san + 9 * STEP); } else if (a.f.cloakT > 0) a.f.cloakT = 0; }
+      else { const eye = z.k === 'eye'; for (const t of this.foesOf(z.team)) { const d = z.p.clone().sub(t.c), l = Math.hypot(d.x, d.z); if (l > z.r + 0.3 * t.s || Math.abs(d.y) > 4) continue;
+        if (eye) { if (t.x instanceof Agent) { if (l > 1.2) { t.x.f.vel.x += (d.x / l) * 46 * STEP; t.x.f.vel.z += (d.z / l) * 46 * STEP; t.x.f.slowT = 0.3; } } else if (l > 1.2 && !t.x.boss) { const nx = t.x.pos.x + (d.x / l) * 5.5 * STEP, nz = t.x.pos.z + (d.z / l) * 5.5 * STEP; if (this.world.nav.isFree(nx, nz)) { t.x.pos.x = nx; t.x.pos.z = nz; } } } else if (z.age < 1.8) { if (t.x instanceof Agent) t.x.f.rootT = Math.max(t.x.f.rootT, 0.15); else if (!t.x.boss) t.x.rootT = 0.15; } else if (t.x instanceof Agent) t.x.f.slowT = 0.2; else t.x.slowT = 0.2;
+        if (beat) { const r = this.strike(z.by, t.x, (eye ? 44 : 26) * 0.25, z.p); z.by.send({ t: 'hit', hits: [[...v3(t.c), Math.max(1, Math.round(r.n)), r.dead ? 2 : 0]] }); if (t.x instanceof Agent) this.scare(t.x, eye ? 1.5 : 0.8); } } } return z.left > 0;
+    }); this.nested = false; this.zones = [...keep, ...this.zones];
   }
   private reveal() {
     for (const b of new Set(this.living.map(a => a.open))) { if (!b || b.revealed >= b.items.length) continue; b.t += STEP * Math.max(...this.living.filter(a => a.open === b).map(a => a.f.mods.search)); if (b.t > MATCH.searchTime) { b.t = 0; b.revealed++; this.sendBox(b); } }
@@ -347,20 +363,20 @@ export class Room {
     const t = MATCH.time - this.left;
     if (this.threat < MATCH.threatMax && t >= (this.threat + 1) * MATCH.threatStep) {
       this.threat++; this.field({ t: 'threat', n: this.threat }); for (const b of this.boxes) if (b.fresh) b.items.push(this.item(rollLoot(Math.min(3, b.info.tier + 1), 1)[0]));
-      const prey = this.living[Math.floor(Math.random() * this.living.length)], kinds: MechId[] = this.threat >= 3 ? ['heavy', 'rusher', 'sniper', 'guard'] : ['guard', 'rusher', 'guard'];
-      if (prey) for (const k of kinds) { if (this.mechs.length >= MATCH.mechCap) break; const z = this.world.mechZones.filter(z => !this.living.some(a => Math.hypot(a.f.pos.x - z.p.x, a.f.pos.z - z.p.z) < 22 || this.world.sees(a.f.eye(), new V(z.p.x, 1.6, z.p.z)))); if (!z.length) break; const s = z[Math.floor(Math.random() * z.length)]; this.spawnMech(k, s.p, s.r).alert(prey.f.pos); }
+      const prey = this.living[Math.floor(Math.random() * this.living.length)], kinds: MonsterId[] = this.threat >= 3 ? ['brute', 'deep', 'deep', 'cult'] : ['deep', 'cult', 'deep'];
+      if (prey) for (const k of kinds) { if (this.monsters.length >= MATCH.monsterCap) break; const z = this.world.lairs.filter(z => !z.kinds.includes('shog') && !this.living.some(a => Math.hypot(a.f.pos.x - z.p.x, a.f.pos.z - z.p.z) < 22 || this.world.sees(a.f.eye(), new V(z.p.x, 1.6, z.p.z)))); if (!z.length) break; const s = z[Math.floor(Math.random() * z.length)]; this.spawn(k, s.p, s.r).alert(prey.f.pos); }
     }
     if (!this.opened && this.extractOpen) { this.opened = true; this.field({ t: 'note', m: '撤离点已开放', c: '#7dffb0', big: true }); }
     for (const d of this.drops) {
-      if (!d.eta && t >= d.at) { d.eta = 15; this.field({ t: 'drop', x: d.x, z: d.z, eta: d.eta }); this.field({ t: 'note', m: '空投即将抵达，已在地图上标记', c: '#ffcf6b', big: true }); }
-      if (d.eta > 0 && (d.eta -= STEP) <= 0) { d.eta = -1; this.field({ t: 'boxAdd', b: this.addBox('空投补给', 3, new V(d.x, d.x === 0 && d.z < 0 ? 0.2 : 0, d.z), rollLoot(3, 5), 2).info }); }
+      if (!d.eta && t >= d.at) { d.eta = 15; this.field({ t: 'drop', x: d.x, z: d.z, eta: d.eta }); this.field({ t: 'note', m: '天上有东西正在降临……地图上已标出位置', c: '#ffcf6b', big: true }); }
+      if (d.eta > 0 && (d.eta -= STEP) <= 0) { d.eta = -1; this.field({ t: 'boxAdd', b: this.addBox('星之祭品', 3, new V(d.x, 0, d.z), rollLoot(3, 5), 2).info }); }
     }
   }
-  private ambush(p: { x: number; z: number }, a: Agent) { for (let i = 0; i < 2 && this.mechs.length < MATCH.mechCap; i++) { const q = this.world.nav.randomNear(p.x * 0.55, p.z * 0.55, 0, 7); if (q && !this.world.sees(a.f.eye(), new V(q.x, 1.6, q.z))) this.spawnMech('rusher', q, 4, 1).alert(a.f.pos); } }
+  private ambush(p: { x: number; z: number }, a: Agent) { for (let i = 0; i < 2 && this.monsters.length < MATCH.monsterCap; i++) { const q = this.world.nav.randomNear(p.x * 0.55, p.z * 0.55, 0, 7); if (q && !this.world.sees(a.f.eye(), new V(q.x, 1.6, q.z))) this.spawn('deep', q, 4, 1).alert(a.f.pos); } }
 
   // ---------- 快照：只发送看得见或听得见的单位，防止透视外挂 ----------
   private visible(a: Agent, id: number, p: THREE.Vector3, h: number, wide: number): boolean {
-    const eye = a.f.eye(), d = eye.distanceTo(p); if (d < wide) return true; const key = a.id * 100003 + id, last = this.sight.get(key) ?? -1e9; if (this.time - last < 700) return true;
+    const eye = a.f.eye(), d = eye.distanceTo(p); if (d < wide) return true; if (d > 72) return false; const key = a.id * 100003 + id, last = this.sight.get(key) ?? -1e9; if (this.time - last < 700) return true;
     if (((this.ticks >> 1) + id) % 3) return false; const top = new V(p.x, p.y + h, p.z), side = new V(-(p.z - eye.z), 0, p.x - eye.x).normalize().multiplyScalar(1.1); // 左右各探出一点，避免贴墙探头时对手突然冒出来
     for (const k of [0, 1, -1]) if (this.world.sees(eye.clone().addScaledVector(side, k), top.clone().addScaledVector(side, k * 0.4))) { this.sight.set(key, this.time); return true; } return false;
   }
@@ -368,14 +384,14 @@ export class Room {
     const marks: [number, number, number][] = this.living.filter(a => a.augs.has('greed') && a.value > 2000).map(a => [a.id, a.f.pos.x, a.f.pos.z]);
     for (const v of this.agents) {
       if (!v.member?.online) continue; const seen = v.alive ? v : this.living.find(x => x.team === v.team) ?? (v.killer?.alive ? v.killer : this.living[0]); if (!seen) continue;
-      const f = seen.f, rev = f.overload || f.hunting, ps: Pose[] = [], ms: MechPose[] = [];
+      const f = seen.f, rev = f.hunting, ps: Pose[] = [], ms: MonsterPose[] = [];
       for (const x of this.living) {
         if (x === v) continue; const ally = x.team === v.team, d = x.f.pos.distanceTo(f.pos), r = rev && d < 60; if (!ally && !r && x !== seen && !this.visible(seen, x.id, x.f.pos, 1.5, 20)) continue; const g = x.f;
-        ps.push([x.id, r3(g.pos.x), r3(g.pos.y), r3(g.pos.z), r3(g.yaw), r3(g.pitch), gunCode(g.slots[g.wi]), (g.cloakT > 0 ? FLAG.cloak : 0) | (x.invul > 0 ? FLAG.invul : 0) | (g.ultT > 0 ? FLAG.ult : 0) | (r && !ally ? FLAG.reveal : 0) | (ally ? FLAG.ally : 0) | (g.slowT > 0 ? FLAG.slow : 0), r3((x.hp + x.shield + x.armor) / (g.mods.hp + g.mods.shield + x.armorMax))]);
+        ps.push([x.id, r3(g.pos.x), r3(g.pos.y), r3(g.pos.z), r3(g.yaw), r3(g.pitch), (g.cloakT > 0 ? FLAG.cloak : 0) | (x.invul > 0 ? FLAG.invul : 0) | (g.ultT > 0 ? FLAG.ult : 0) | (r && !ally ? FLAG.reveal : 0) | (ally ? FLAG.ally : 0) | (g.slowT > 0 ? FLAG.slow : 0) | (g.blocking ? FLAG.block : 0) | (g.hero === 'rivet' && g.altT > 0 ? FLAG.charge : 0) | (g.rageT > 0 ? FLAG.rage : 0) | (g.stunT > 0 ? FLAG.stun : 0) | (g.hero === 'lantern' && g.altT > 0.3 ? FLAG.beam : 0) | (g.rootT > 0 ? FLAG.root : 0), r3((x.hp + x.shield + x.armor) / (g.mods.hp + g.mods.shield + x.armorMax))]);
       }
-      for (const m of this.mechs) { const r = rev && m.pos.distanceTo(f.pos) < 60; if (!r && !this.visible(seen, m.id, m.pos, 1.5 * m.def.scale, 18)) continue; ms.push([m.id, MECH_IDS.indexOf(m.kind), r3(m.pos.x), r3(m.pos.z), r3(m.yaw), r3(m.pitch), r3(m.hp / m.maxHp), (m.aiming ? 1 : 0) | (r ? 8 : 0)]); }
+      for (const m of this.monsters) { const r = rev && m.pos.distanceTo(f.pos) < 60; if (!r && !this.visible(seen, m.id, m.pos, 1.5 * m.def.scale, 18)) continue; ms.push([m.id, MONSTER_IDS.indexOf(m.kind), r3(m.pos.x), r3(m.pos.z), r3(m.yaw), r3(m.hp / m.maxHp), (m.windT > 0 ? 1 : 0) | (r ? 8 : 0) | (m.stunT > 0 ? FLAG.stun : 0) | (m.rootT > 0 ? FLAG.root : 0)]); }
       v.send({ t: 's', ts: this.time, ack: v.ack, left: r3(this.left), sp: v.alive ? 0 : seen.id, ps, ms, mk: marks.filter(k => k[0] !== v.id && Math.hypot(k[1] - f.pos.x, k[2] - f.pos.z) < 50).map(k => [k[0], Math.round(k[1]), Math.round(k[2])]),
-        me: v.alive ? { f: f.snap(), hp: [r3(v.hp), r3(v.shield), r3(v.armor)], mx: [f.mods.hp, f.mods.shield, v.armorMax], med: [r3(v.medT), r3(v.medMax)], ex: [r3(v.extractT), r3(MATCH.extractHold * f.mods.extract)], k: v.kills, lv: v.level, xp: r3(v.xp / xpNeed(v.level)), inv: v.invul > 0 } : null });
+        me: v.alive ? { f: f.snap(), hp: [r3(v.hp), r3(v.shield), r3(v.armor)], mx: [f.mods.hp, f.mods.shield, v.armorMax], san: r3(v.san), dread: r3(v.dread), med: [r3(v.medT), r3(v.medMax)], ex: [r3(v.extractT), r3(MATCH.extractHold * f.mods.extract)], k: v.kills, lv: v.level, xp: r3(v.xp / xpNeed(v.level)), inv: v.invul > 0 } : null });
     }
   }
 }
