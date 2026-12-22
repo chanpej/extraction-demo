@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { AUGMENTS, augment, buildMods, offer, xpNeed, type AugId, type Gear } from './build';
-import { BOT_NAMES, HERO_IDS, JOBS, JOB_IDS, MATCH, MONSTER_IDS, PACE, PARRY, PLAYER, SANITY, SPELL, STEALTH, SWINGS, THREAT, TIER_DMG, TIER_HP, TIER_PACK, TIER_RIVAL, TIER_WIND, type MonsterId } from './config';
+import { BOT_NAMES, HERO_IDS, JOBS, JOB_IDS, MATCH, MONSTER_IDS, PACE, PARRY, PLAYER, SANITY, SPELL, STEALTH, SWINGS, THREAT, TIER_DMG, TIER_HP, RIVAL_RAMP, RIVAL_START, TIER_PACK, TIER_RIVAL, TIER_WIND, type MonsterId } from './config';
 import { BTN, Fighter, MOVE, STEP, WALL, inSwing, rayBody, rayWall, type Cmd } from './fighter';
 import { Brain } from './bot';
 import { CHARM_IDS, ITEMS, RELICS, RELIC_IDS, madness, relicOf, rollLoot, valueOf } from './items';
@@ -69,7 +69,7 @@ export class Room {
     // 队友出生在一起，其余人沿地图边缘均匀分布
     const spot = new Map<number, number>(), order = w.spawns.map((_, i) => i).sort((a, b) => Math.atan2(w.spawns[a].x, w.spawns[a].z) - Math.atan2(w.spawns[b].x, w.spawns[b].z)); let used = 0;
     const place = (t: number) => { let s = spot.get(t); if (s === undefined) { s = used++; spot.set(t, s); } const p = w.spawns[order[(k + Math.round((s * order.length) / Math.max(1, sides))) % order.length]]; return w.nav.randomNear(p.x, p.z, 0, 2.5) ?? p; };
-    this.agents.forEach(a => a.f.dispose()); this.agents = [];
+    this.agents.forEach(a => a.f.dispose()); this.agents = []; w.physics.step(); // 墙体不会动，每局整理一次就够；逐帧步进会占掉大半 CPU
     this.members.forEach((m, i) => {
       const load = this.drill ? structuredClone(m.profile.load) : beginRaid(m.profile); if (!this.drill) this.onSave(m); const t = team(i, false), p = this.drill ? w.dropSites[0] : place(t), f = new Fighter(w, m.profile.hero), a = new Agent(this.uid++, m.profile.name, t, f, m); m.agent = a; m.score = null;
       this.equip(a, load.c, load.armor, load.pack, load.bag, p, load.r); a.jobs = this.drill ? [] : this.pickJobs(); if (this.drill) a.pending = 0; a.phoenix = true; this.agents.push(a);
@@ -196,7 +196,7 @@ export class Room {
   private damageMul(a: Agent, o: { hp: number; max: number; full: boolean }) {
     const h = (i: AugId) => a.augs.has(i); return a.f.mods.dmg * (1 + ((100 - a.san) / 100) * SANITY.power) * (h('greed') ? 1 + Math.min(0.5, (a.value / 500) * 0.05) : 1) * (h('execute') && o.hp < o.max * 0.35 ? 1.5 : 1) * (h('first') && o.full ? 1.4 : 1) * (h('abyss') && a.san < 50 ? 1.3 : 1) * (a.relic === 'tide' ? (this.world.lit(a.f.pos.x, a.f.pos.z) ? 0.75 : 1.4) : 1);
   }
-  private foesOf(team: number) { return [...this.living.filter(x => x.team !== team).map(x => ({ x: x as Unit, p: x.f.pos, c: x.f.chest(), s: 1 })), ...(team === -1 ? [] : this.monsters.map(m => ({ x: m as Unit, p: m.pos, c: m.chest, s: m.def.scale as number })))]; }
+  private foesOf(team: number) { return [...this.living.filter(x => x.team !== team).map(x => ({ x: x as Unit, p: x.f.pos, c: x.f.chest(), s: 1, h: x.f.tall })), ...(team === -1 ? [] : this.monsters.map(m => ({ x: m as Unit, p: m.pos, c: m.chest, s: m.def.scale as number, h: 1.85 })))]; }
   private push(x: Unit, dx: number, dz: number, v: number, by: Agent | null, up = 0) { if (x instanceof Monster) { x.push(dx, dz, v); return; } const l = Math.hypot(dx, dz) || 1; x.f.vel.set((dx / l) * v, Math.max(x.f.vel.y, up || v * 0.22), (dz / l) * v); x.f.grounded = false; x.f.jetT = 0.35; if (by && v > 9) x.slam = { by, t: 0.5 }; }
   private stagger(x: Unit, t: number) { if (x instanceof Monster) x.stagger(t); else x.f.stunT = Math.max(x.f.stunT, t); }
 
@@ -223,7 +223,7 @@ export class Room {
     const to = new V(); this.orbs = this.orbs.filter(o => {
       o.life -= STEP; const t = o.tg ? this.unit(o.tg) : null; if (t && o.turn > 0) { to.copy(t instanceof Agent ? t.f.chest() : t.chest).sub(o.p).normalize(); if (to.dot(o.d) > 0.2) o.d.lerp(to, Math.min(1, o.turn * STEP * 2.2)).normalize(); }
       let len = o.speed * STEP; const wall = this.world.ray(o.p, o.d, len), w = this.blockedBy(o.team, o.p, o.d, wall?.t ?? len); let who: Unit | null = null; if (wall) len = wall.t; if (w) len = Math.min(len, w.t);
-      for (const f of this.foesOf(o.team)) { const h = rayBody(f.p, f.s, o.p, o.d, 0.12); if (h !== null && h <= len) { len = h; who = f.x; } } if (o.k === 2 && o.by) for (const x of this.living) if (x.team === o.team && x !== o.by && x.hp < x.f.mods.hp) { const h = rayBody(x.f.pos, 1, o.p, o.d, 0.2); if (h !== null && h <= len) { len = h; who = x; } }
+      for (const f of this.foesOf(o.team)) { const h = rayBody(f.p, f.s, o.p, o.d, 0.12, f.h); if (h !== null && h <= len) { len = h; who = f.x; } } if (o.k === 2 && o.by) for (const x of this.living) if (x.team === o.team && x !== o.by && x.hp < x.f.mods.hp) { const h = rayBody(x.f.pos, 1, o.p, o.d, 0.2); if (h !== null && h <= len) { len = h; who = x; } }
       o.p.addScaledVector(o.d, len); if (!who && !wall && !w && o.life > 0) return true; const at = v3(o.p), end = () => this.field({ t: 'orbEnd', n: o.n, p: at });
       if (!who) { if (w && !wall) this.hitWall(w.wall, o.dmg); end(); return false; }
       if (who instanceof Agent && who.team === o.team) { who.hp = Math.min(who.f.mods.hp, who.hp + o.dmg); o.by!.send({ t: 'hit', hits: [[...at, Math.round(o.dmg), 4]] }); who.send({ t: 'fx', k: 'heal', p: at, id: who.id }); end(); return false; }
@@ -243,23 +243,25 @@ export class Room {
   private guard(x: Agent, from: THREE.Vector3): 0 | 1 | 2 { if (!x.f.blocking) return 0; const dx = from.x - x.f.pos.x, dz = from.z - x.f.pos.z, l = Math.hypot(dx, dz) || 1; if ((-dx * Math.sin(x.f.yaw) - dz * Math.cos(x.f.yaw)) / l < 0.15) return 0; return x.f.parrying ? 2 : 1; }
   private strike(a: Agent, x: Unit, base: number, from?: THREE.Vector3): { n: number; dead: boolean; guard: boolean } {
     a.hits++; a.exposed = 8; const echo = !this.nested; let res: { n: number; dead: boolean; guard: boolean };
-    if (x instanceof Agent) { if (!x.alive) return { n: 0, dead: false, guard: false }; const m = x.f.mods, g = this.guard(x, from ?? a.f.pos), n = base * (a.member ? 1 : !x.member ? 0.55 : TIER_RIVAL[this.opts.diff]) * this.damageMul(a, { hp: x.hp, max: m.hp, full: x.hp >= m.hp && x.shield >= m.shield }), dealt = this.hurt(x, n, from ?? a.f.pos, a, null); this.reward(a, dealt); res = { n: g === 2 || (x.invul > 0 && !dealt) ? 0 : g ? n * 0.3 : n, dead: !x.alive, guard: g > 0 }; if (a.augs.has('frost')) x.f.slowT = 1.5; }
+    if (x instanceof Agent) { if (!x.alive) return { n: 0, dead: false, guard: false }; const m = x.f.mods, g = this.guard(x, from ?? a.f.pos), n = base * (a.member ? 1 : !x.member ? 0.55 : this.rival) * this.damageMul(a, { hp: x.hp, max: m.hp, full: x.hp >= m.hp && x.shield >= m.shield }), dealt = this.hurt(x, n, from ?? a.f.pos, a, null); this.reward(a, dealt); res = { n: g === 2 || (x.invul > 0 && !dealt) ? 0 : g ? n * 0.3 : n, dead: !x.alive, guard: g > 0 }; if (a.augs.has('frost')) x.f.slowT = 1.5; }
     else { if (x.hp <= 0) return { n: 0, dead: false, guard: false }; const sneak = x.unaware && !this.nested; if (sneak) { base *= from ? STEALTH.spell : STEALTH.melee; a.send({ t: 'fx', k: 'sneak', p: v3(x.chest), id: a.id }); this.job(a, 'sneak'); } else if (x.tiredT > 0.25 && !this.nested) { base *= 1.45; a.send({ t: 'fx', k: 'open', p: v3(x.chest), id: a.id }); } const n = base * this.damageMul(a, { hp: x.hp, max: x.maxHp, full: x.hp >= x.maxHp }); this.reward(a, Math.min(n, x.hp)); x.hp -= n; x.provoke(a.id, a.f.eye()); if (a.augs.has('frost')) x.slowT = 1.5; if (x.hp <= 0) this.slay(x, a); res = { n, dead: x.hp <= 0, guard: false }; }
     if (echo && a.alive) { this.nested = true; const c = x instanceof Agent ? x.f.chest() : x.chest;
       if (a.augs.has('chain') && a.hits % 4 === 0) { const near = this.foesOf(a.team).filter(f => f.x !== x && f.c.distanceTo(c) < 10 && this.world.sees(c, f.c)).sort((p, q) => p.c.distanceTo(c) - q.c.distanceTo(c)).slice(0, 2); for (const f of near) { this.field({ t: 'chain', a: v3(c), b: v3(f.c) }); const k = this.strike(a, f.x, base * 0.6); a.send({ t: 'hit', hits: [[...v3(f.c), Math.round(k.n), k.dead ? 2 : 0]] }); } }
       if (a.augs.has('tentacle') && a.hits % 6 === 0) this.addZone('tent', a, new V(c.x, this.floorAt(c), c.z), 2.4, 1.6); this.nested = false; }
     return res;
   }
+  /** AI 调查员打真人的伤害倍率 */
+  private get rival() { const full = TIER_RIVAL[this.opts.diff]; return Math.min(full, RIVAL_START + ((full - RIVAL_START) * (MATCH.time - this.left)) / RIVAL_RAMP); }
   private nested = false;
   private reward(a: Agent, dealt: number) { const m = a.f.mods; if (a.f.ultT <= 0) a.f.ult = Math.min(1, a.f.ult + (dealt / PLAYER.ultCharge) * m.ultRate); const k = (a.augs.has('leech') ? 0.08 : 0) + (a.f.hunting ? 0.4 : 0); if (k && a.alive) a.hp = Math.min(m.hp, a.hp + dealt * k); }
   private scare(a: Agent, n: number) { a.san = Math.max(0, a.san - n * a.f.mods.calm); }
   /** 对调查员造成伤害，返回实际扣除量 */
-  private hurt(x: Agent, n: number, from: THREE.Vector3, by: Agent | null, mon: Monster | null, reflect = false): number {
+  private hurt(x: Agent, n: number, from: THREE.Vector3, by: Agent | null, mon: Monster | null, reflect = false, why = '死于疯狂'): number {
     if (!x.alive || x.invul > 0) return 0; const g = reflect ? 0 : this.guard(x, from);
     if (g === 2) { x.send({ t: 'hurt', p: v3(from), n: 0, b: 2 }); this.field({ t: 'fx', k: 'parry', p: v3(x.f.chest()), id: x.id }); if (by && by.f.pos.distanceTo(x.f.pos) < 5) this.stagger(by, 0.75); if (mon) mon.stagger(1.4); x.f.atkCd = 0; x.f.guardCd = 0; x.f.ult = Math.min(1, x.f.ult + 0.04); return 0; }
     if (g) n *= 0.3; let left = n; x.sinceHit = 0; x.medT = 0; for (const k of ['shield', 'armor', 'hp'] as const) { const d = Math.min(x[k], left); x[k] -= d; left -= d; } if (this.drill && x.member) x.hp = Math.max(1, x.hp); x.send({ t: 'hurt', p: v3(from), n: Math.round(n), b: g }); if (by) x.lastFoe = by.id; else if (mon) x.lastFoe = mon.id;
     if (!reflect && x.augs.has('thorns')) { if (by) this.hurt(by, n * 0.25, x.f.pos, x, null, true); else if (mon) { mon.hp -= n * 0.25; if (mon.hp <= 0) this.slay(mon, x); } } if (x.hp > 0 || !x.alive) return n - left;
-    if (x.augs.has('phoenix') && x.phoenix) { x.phoenix = false; x.hp = x.f.mods.hp * 0.6; x.invul = 1.5; this.field({ t: 'fx', k: 'phoenix', p: v3(x.f.pos), id: x.id }); return n - left; } this.eliminate(x, by, mon ? `被${mon.def.name}撕碎` : by ? `被 ${by.name} 击倒` : '死于疯狂'); return n - left;
+    if (x.augs.has('phoenix') && x.phoenix) { x.phoenix = false; x.hp = x.f.mods.hp * 0.6; x.invul = 1.5; this.field({ t: 'fx', k: 'phoenix', p: v3(x.f.pos), id: x.id }); return n - left; } this.eliminate(x, by, mon ? `被${mon.def.name}撕碎` : by ? `被 ${by.name} 击倒` : why); return n - left;
   }
   private onKill(a: Agent, at: THREE.Vector3) {
     if (a.relic === 'goat' && a.alive) { a.hp = Math.min(a.f.mods.hp, a.hp + 35); a.san = Math.min(a.sanMax, a.san + 6); a.send({ t: 'fx', k: 'heal', p: v3(a.f.pos), id: a.id }); }
@@ -340,7 +342,7 @@ export class Room {
     this.settleHits(); this.moveMonsters(); this.moveOrbs(); this.fields(); this.reveal(); if (this.drill) this.lesson(); else { this.director(); this.reinforce(); }
     if (!this.drill && (this.left -= STEP) <= 0) for (const a of this.living) this.eliminate(a, null, '行动超时，未能撤离');
     if (this.over()) { this.finish(); return; }
-    this.world.physics.step(); if (this.ticks % 2 === 0) this.snapshot();
+    if (this.ticks % 2 === 0) this.snapshot();
   }
   /** 没有真人存活时结束对局；平衡模拟会覆盖它 */
   protected over() { return !this.agents.some(a => a.member && a.alive); }
@@ -359,7 +361,7 @@ export class Room {
     // 理智：黑暗、怪物和禁忌遗物会消耗它，灯光能让人平静
     let near = 0; for (const q of this.monsters) { const d = q.pos.distanceTo(p); if (d < SANITY.nearDist) near = Math.max(near, q.def.fear * (1 - d / SANITY.nearDist)); } a.dread = near; const on = this.world.lit(p.x, p.z), ember = relic === 'ember', lit = on && relic !== 'tide', bad = (SANITY.drain * (on || ember ? 0 : 1) + near * SANITY.near + madness([...a.bag.map(i => i[1]), ...(a.gear.r ? [a.gear.r] : [])]) / 60) * m.calm; a.san = clamp(a.san + ((lit && near < 0.3 ? SANITY.light : ember && near < 0.3 ? 0.25 : 0) - bad) * STEP, 0, a.sanMax); if (a.san <= 0) { a.hp -= SANITY.broken * STEP; if (a.hp <= 0) { a.hp = 0.01; this.hurt(a, 1, p, null, null, true); if (!a.alive) return; } }
     if (a.slam) { const v = a.f.vel, e = a.f.chest(), d = new V(v.x, 0, v.z), l = d.length(); if ((a.slam.t -= STEP) <= 0 || l < 3) a.slam = null; else if (this.world.ray(e, d.divideScalar(l), 0.75)) { const by = a.slam.by; a.slam = null; this.field({ t: 'boom', p: v3(e), r: 2.4, k: 'wall' }); const r = this.strike(by, a, SPELL.punch.wall); by.send({ t: 'hit', hits: [[...v3(e), Math.round(r.n), r.dead ? 2 : 1]] }); if (a.alive) this.stagger(a, 0.8); else return; } }
-    if (p.y < -2.5) { const q = this.world.shore(p); a.f.teleport(q.x, 0.1, q.z); a.f.vel.set(0, 0, 0); this.scare(a, 18); a.send({ t: 'note', m: '有什么东西把你从海里推了上来……', c: '#7fb0c0' }); this.hurt(a, 30, p, null, null, true); if (!a.alive) return; }
+    if (p.y < -2.5) { const q = this.world.shore(p); a.f.teleport(q.x, 0.1, q.z); a.f.vel.set(0, 0, 0); this.scare(a, 18); a.send({ t: 'note', m: '有什么东西把你从海里推了上来……', c: '#7fb0c0' }); this.hurt(a, 30, p, null, null, true, '被海水吞没'); if (!a.alive) return; }
     if (a.open && !this.reach(a, a.open)) { a.open = null; a.send({ t: 'shut' }); }
     const i = this.extractOpen ? this.extracts.findIndex(e => Math.hypot(e.x - p.x, e.z - p.z) < MATCH.extractRadius) : -1; if (i < 0) { a.extractT = Math.max(0, a.extractT - STEP * 2); return; }
     if (this.time - a.warned > 25000) { a.warned = this.time; for (const x of this.agents) if (x !== a) x.send({ t: 'note', m: x.team === a.team ? `${a.name} 正在撤离点 ${'ABC'[i]} 撤离` : `有人正在撤离点 ${'ABC'[i]} 撤离！`, c: '#ff8a7a' }); if (a.member) this.ambush(this.extracts[i], a); }
@@ -438,8 +440,8 @@ export class Room {
       if (!v.member?.online) continue; const seen = v.alive ? v : this.living.find(x => x.team === v.team) ?? (v.killer?.alive ? v.killer : this.living[0]); if (!seen) continue;
       const f = seen.f, rev = f.hunting, eyes = seen.relic === 'eye', ps: Pose[] = [], ms: MonsterPose[] = [];
       for (const x of this.living) {
-        if (x === v) continue; const ally = x.team === v.team, d = x.f.pos.distanceTo(f.pos), r = (rev && d < 60) || (eyes && d < 24); if (!ally && !r && x !== seen && !this.visible(seen, x.id, x.f.pos, 1.5, 20)) continue; const g = x.f;
-        ps.push([x.id, r3(g.pos.x), r3(g.pos.y), r3(g.pos.z), r3(g.yaw), r3(g.pitch), (g.cloakT > 0 ? FLAG.cloak : 0) | (x.invul > 0 ? FLAG.invul : 0) | (g.ultT > 0 ? FLAG.ult : 0) | (r && !ally ? FLAG.reveal : 0) | (ally ? FLAG.ally : 0) | (g.slowT > 0 ? FLAG.slow : 0) | (g.blocking ? FLAG.block : 0) | (g.hero === 'rivet' && g.altT > 0 ? FLAG.charge : 0) | (g.rageT > 0 ? FLAG.rage : 0) | (g.stunT > 0 ? FLAG.stun : 0) | (g.hero === 'lantern' && g.altT > 0.3 ? FLAG.beam : 0) | (g.rootT > 0 ? FLAG.root : 0), r3((x.hp + x.shield + x.armor) / (g.mods.hp + g.mods.shield + x.armorMax))]);
+        if (x === v) continue; const ally = x.team === v.team, d = x.f.pos.distanceTo(f.pos), r = (rev && d < 60) || (eyes && d < 24); if (!ally && !r && x !== seen && !this.visible(seen, x.id, x.f.pos, 1.5 - STEALTH.low * x.f.crouch, 20)) continue; const g = x.f;
+        ps.push([x.id, r3(g.pos.x), r3(g.pos.y), r3(g.pos.z), r3(g.yaw), r3(g.pitch), (g.cloakT > 0 ? FLAG.cloak : 0) | (x.invul > 0 ? FLAG.invul : 0) | (g.ultT > 0 ? FLAG.ult : 0) | (r && !ally ? FLAG.reveal : 0) | (ally ? FLAG.ally : 0) | (g.slowT > 0 ? FLAG.slow : 0) | (g.blocking ? FLAG.block : 0) | (g.hero === 'rivet' && g.altT > 0 ? FLAG.charge : 0) | (g.rageT > 0 ? FLAG.rage : 0) | (g.stunT > 0 ? FLAG.stun : 0) | (g.hero === 'lantern' && g.altT > 0.3 ? FLAG.beam : 0) | (g.rootT > 0 ? FLAG.root : 0) | (g.crouch > 0.5 ? FLAG.low : 0), r3((x.hp + x.shield + x.armor) / (g.mods.hp + g.mods.shield + x.armorMax))]);
       }
       for (const m of this.monsters) { const dm = m.pos.distanceTo(f.pos), r = (rev && dm < 60) || (eyes && dm < 24); if (!r && !this.visible(seen, m.id, m.pos, 1.5 * m.def.scale, 18)) continue; ms.push([m.id, MONSTER_IDS.indexOf(m.kind), r3(m.pos.x), r3(m.pos.z), r3(m.yaw), r3(m.hp / m.maxHp), (m.windT > 0 ? 1 : 0) | (m.state !== 'patrol' ? 2 : 0) | (m.state === 'stalk' ? 4 : 0) | (r ? 8 : 0) | (m.leapT > 0 ? 16 : 0) | (m.tiredT > 0.4 ? 32 : 0) | (m.pouncing ? 64 : 0) | (m.windT > 0 && m.windT <= PARRY.cue && !m.pouncing && m.def.melee ? 128 : 0) | (m.stunT > 0 ? FLAG.stun : 0) | (m.rootT > 0 ? FLAG.root : 0)]); }
       v.send({ t: 's', ts: this.time, ack: v.ack, left: r3(this.left), sp: v.alive ? 0 : seen.id, ps, ms, mk: marks.filter(k => k[0] !== v.id && Math.hypot(k[1] - f.pos.x, k[2] - f.pos.z) < 50).map(k => [k[0], Math.round(k[1]), Math.round(k[2])]),

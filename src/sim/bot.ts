@@ -6,13 +6,13 @@ import type { P2 } from './nav';
 import type { Agent, Box, Room } from './room';
 
 /** 三档难度：反应时间、瞄准误差（弧度）、转身速度、索敌距离 */
-const SKILL = [{ react: 0.65, err: 0.1, turn: 4.5, range: 20, guard: 0.15 }, { react: 0.42, err: 0.065, turn: 6.5, range: 25, guard: 0.4 }, { react: 0.26, err: 0.04, turn: 9, range: 30, guard: 0.7 }];
+const SKILL = [{ react: 0.65, err: 0.1, turn: 3.8, range: 20, guard: 0.15 }, { react: 0.42, err: 0.065, turn: 5.2, range: 25, guard: 0.4 }, { react: 0.26, err: 0.04, turn: 7, range: 30, guard: 0.7 }];
 interface Foe { id: number; pos: THREE.Vector3; aim: THREE.Vector3; dist: number; agent: boolean }
 
 /** AI 调查员：和真人用同一套输入与规则行动——搜刮、交战、治疗、撤离 */
 export class Brain {
   private q = 0; private yaw = 0; private pitch = 0; private foe: Foe | null = null; private seen = 0; private lost = 99; private senseT = Math.random() * 0.2; private planT = 0; private path: P2[] = []; private goal: P2 | null = null; private box: Box | null = null; private boxT = 0; private done = new Set<number>(); private lootT = 0;
-  private strafe = 1; private strafeT = 0; private err = new THREE.Vector2(); private errT = 0; private bits = 0; private stuckT = 0; private stuckP = new THREE.Vector3(); private side = 0; private leaving = false; private altHold = 0; private altWait = 1; private readonly greed: number; private readonly patience: number; private readonly chase: number;
+  private strafe = 1; private strafeT = 0; private err = new THREE.Vector2(); private errT = 0; private hideT = 0; private hide: P2[] = []; private bits = 0; private stuckT = 0; private stuckP = new THREE.Vector3(); private side = 0; private leaving = false; private altHold = 0; private altWait = 1; private readonly greed: number; private readonly patience: number; private readonly chase: number;
   constructor(private room: Room, private me: Agent, private diff: number) { this.greed = 2000 + Math.random() * 6500; this.patience = Math.random() * 200; this.chase = 2 + Math.random() * 4; this.yaw = me.f.yaw; }
   private sense() {
     const me = this.me, eye = me.f.eye(), S = SKILL[this.diff]; let best: Foe | null = null, score = Infinity;
@@ -29,7 +29,7 @@ export class Brain {
     if (me.san < 34 && !me.bag.some(i => ITEMS[i[1]].kind === 'tonic') && !room.world.lit(f.pos.x, f.pos.z) && !this.leaving) { const l = room.world.lamps.map(p => ({ p, d: Math.hypot(p.x - f.pos.x, p.z - f.pos.z) })).sort((a, b) => a.d - b.d)[0]; this.box = null; this.go(l.p); return; } if (me.san < 60 && me.dread < 0.3 && room.world.lit(f.pos.x, f.pos.z) && !this.leaving && me.san > 0 && !this.path.length) return;
     if (this.leaving) { const e = room.extracts.map(p => ({ p, d: Math.hypot(p.x - f.pos.x, p.z - f.pos.z) })).sort((a, b) => a.d - b.d)[0]; if (e.d > 1.5) this.go(e.p); else this.path = []; return; }
     if (this.box && !this.done.has(this.box.info.id) && this.path.length) return; if (full) { const p = this.path.length ? null : room.world.nav.randomNear(f.pos.x, f.pos.z, 8, 26); if (p) this.go(p); return; }
-    let best: Box | null = null, bs = Infinity; if (me.rumor && !this.done.has(me.rumor.info.id)) best = me.rumor; else for (const b of room.boxes) { if (!me.member && room.left > MATCH.time - 150 && b.items.some(i => ITEMS[i[1]].kind === 'relic')) continue; if (b.info.empty || this.done.has(b.info.id) || b.info.p[1] > 0.8) continue; const d = Math.hypot(b.center.x - f.pos.x, b.center.z - f.pos.z), lair = room.world.inLair(b.center.x, b.center.z) && this.diff < 2 ? 60 : 0, s = d - b.info.tier * 9 + lair + Math.random() * 6; if (s < bs) { bs = s; best = b; } }
+    const shy = !me.member && MATCH.time - room.left < TRUCE[room.opts.diff] ? room.living.filter(a => a.member) : []; let best: Box | null = null, bs = Infinity; if (me.rumor && !this.done.has(me.rumor.info.id)) best = me.rumor; else for (const b of room.boxes) { if (!me.member && room.left > MATCH.time - 150 && b.items.some(i => ITEMS[i[1]].kind === 'relic')) continue; if (b.info.empty || this.done.has(b.info.id) || b.info.p[1] > 0.8) continue; const d = Math.hypot(b.center.x - f.pos.x, b.center.z - f.pos.z), lair = room.world.inLair(b.center.x, b.center.z) && this.diff < 2 ? 60 : 0, s = d - b.info.tier * 9 + (shy.some(a => Math.hypot(b.center.x - a.f.pos.x, b.center.z - a.f.pos.z) < 38) ? 60 : 0) + lair + Math.random() * 6; if (s < bs) { bs = s; best = b; } }
     this.box = best; this.boxT = 0; if (best) { const p = room.world.approach({ x: best.center.x, y: best.info.p[1], z: best.center.z }); if (p) this.go(p); else { this.done.add(best.info.id); this.box = null; this.planT = 0; } } else if (!this.path.length) { const p = room.world.nav.randomNear(f.pos.x, f.pos.z, 15, 60); if (p) this.go(p); }
   }
   private loot(dt: number): boolean {
@@ -42,8 +42,10 @@ export class Brain {
     if (foe && this.lost > this.chase) this.foe = null;
     if (foe && this.lost < this.chase) {
       this.seen = visible ? this.seen + dt : 0; look = foe.aim; const d = foe.dist, ideal = melee ? 1.7 : 13, ready = visible && this.seen > S.react;
-      if ((this.strafeT -= dt) <= 0) { this.strafeT = 0.45 + Math.random() * 0.8; this.strafe = Math.random() < 0.15 ? 0 : -Math.sign(this.strafe || 1); if (visible && Math.random() < 0.12) this.bits |= BTN.jump; }
+      if ((this.strafeT -= dt) <= 0) { this.strafeT = 0.7 + Math.random(); this.strafe = Math.random() < 0.15 ? 0 : -Math.sign(this.strafe || 1); if (visible && Math.random() < 0.12) this.bits |= BTN.jump; }
       const dx = foe.pos.x - f.pos.x, dz = foe.pos.z - f.pos.z, l = Math.max(d, 0.1), fx = dx / l, fz = dz / l, push = weak ? -1 : !visible ? 0 : d > ideal * 1.25 ? 1 : d < ideal * (melee ? 0.4 : 0.55) ? -0.8 : 0, sw = melee ? (d > 4 ? 0.3 : 0.45) : 1; wx = fx * push - fz * this.strafe * sw; wz = fz * push + fx * this.strafe * sw;
+      // 重伤或正在凝聚法力：找一处对手看不见的地方躲
+      if (visible && (weak || (f.reloadT > 0.4 && d > 7))) { if ((this.hideT -= dt) <= 0) { this.hideT = 1; this.hide = []; const at = new THREE.Vector3(), nav = this.room.world.nav; for (let i = 0; i < 10; i++) { const p = nav.randomNear(f.pos.x, f.pos.z, 2.5, 10); if (p && Math.hypot(p.x - foe.pos.x, p.z - foe.pos.z) > d * 0.7 && !this.room.world.sees(foe.aim, at.set(p.x, 1.2, p.z))) { this.hide = nav.path(f.pos, p); break; } } } while (this.hide.length && Math.hypot(this.hide[0].x - f.pos.x, this.hide[0].z - f.pos.z) < 0.6) this.hide.shift(); const h = this.hide[0]; if (h) { const k = Math.hypot(h.x - f.pos.x, h.z - f.pos.z); wx = (h.x - f.pos.x) / k; wz = (h.z - f.pos.z) / k; } }
       if (!visible) { if (weak && this.lost > 1) this.heal(has); else { if (!this.path.length || (this.planT -= dt) <= 0) { this.planT = 1; this.go(foe.pos); } const s = this.follow(); wx = s.x; wz = s.z; } }
       if ((this.errT -= dt) <= 0) { this.errT = 0.25 + Math.random() * 0.3; const e = S.err * (0.4 + Math.random()) * (1 + Math.max(0, 1 - this.seen) * 0.8), a = Math.random() * 6.28; this.err.set(Math.cos(a) * e, Math.sin(a) * e * 0.6); }
       if (ready) {

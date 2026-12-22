@@ -14,14 +14,14 @@ export interface FighterState { p: number[]; v: number[]; g: number; n: number[]
 export interface StepResult { swing: number; strike: number; cast: number; volley: boolean; punch: number; beam: boolean; shift: boolean; skill: boolean; ult: boolean; jumped: boolean; pad: boolean; reloading: boolean; guard: boolean; landed: number; blink: THREE.Vector3 | null }
 /** 位移动作种类 */
 export const MOVE = { none: 0, slide: 1, hook: 2, punch: 3 };
-const KEYS = ['mag', 'reloadT', 'atkCd', 'combo', 'comboT', 'swingT', 'swingK', 'altT', 'altCd', 'queue', 'queueT', 'shift', 'shiftCd', 'skill', 'skillCd', 'ult', 'ultT', 'moveT', 'moveK', 'mx', 'my', 'mz', 'airJ', 'cloakT', 'slowT', 'rootT', 'stunT', 'rageT', 'padCd', 'runT', 'jetT', 'parryT', 'guardCd'] as const;
+const KEYS = ['mag', 'reloadT', 'atkCd', 'combo', 'comboT', 'swingT', 'swingK', 'altT', 'altCd', 'queue', 'queueT', 'shift', 'shiftCd', 'skill', 'skillCd', 'ult', 'ultT', 'moveT', 'moveK', 'mx', 'my', 'mz', 'airJ', 'cloakT', 'slowT', 'rootT', 'stunT', 'rageT', 'padCd', 'runT', 'jetT', 'parryT', 'guardCd', 'crouch'] as const;
 type Nums = Record<(typeof KEYS)[number], number>;
 export const ULT_KEY = KEYS.indexOf('ult'), ULTT_KEY = KEYS.indexOf('ultT');
 
 /** 移动、攻击和技能计时的确定性模拟：客户端用来预测，服务器用来裁定，两边必须跑同一份代码 */
 export class Fighter implements Nums {
   readonly pos = new THREE.Vector3(); readonly vel = new THREE.Vector3(); yaw = 0; pitch = 0; grounded = false; mods: Mods;
-  mag = 0; reloadT = 0; atkCd = 0; combo = 0; comboT = 0; swingT = 0; swingK = 0; altT = 0; altCd = 0; queue = 0; queueT = 0; shift = 0; shiftCd = 0; skill = 0; skillCd = 0; ult = 0; ultT = 0; moveT = 0; moveK = 0; mx = 0; my = 0; mz = 0; airJ = 0; cloakT = 0; slowT = 0; rootT = 0; stunT = 0; rageT = 0; padCd = 0; runT = 0; jetT = 0; parryT = 0; guardCd = 0;
+  mag = 0; reloadT = 0; atkCd = 0; combo = 0; comboT = 0; swingT = 0; swingK = 0; altT = 0; altCd = 0; queue = 0; queueT = 0; shift = 0; shiftCd = 0; skill = 0; skillCd = 0; ult = 0; ultT = 0; moveT = 0; moveK = 0; mx = 0; my = 0; mz = 0; airJ = 0; cloakT = 0; slowT = 0; rootT = 0; stunT = 0; rageT = 0; padCd = 0; runT = 0; jetT = 0; parryT = 0; guardCd = 0; crouch = 0;
   private body: RAPIER.RigidBody; private col: RAPIER.Collider; private kcc: RAPIER.KinematicCharacterController;
   constructor(private world: World, public hero: HeroId) {
     this.mods = buildMods(hero, new Set(), {}, { pack: null, c: [null, null] }); const w = world.physics;
@@ -30,8 +30,10 @@ export class Fighter implements Nums {
   dispose() { this.world.physics.removeCharacterController(this.kcc); this.world.physics.removeRigidBody(this.body); }
   reset(x: number, z: number, mods: Mods, ultStart = 0) { this.mods = mods; for (const k of KEYS) this[k] = 0; this.mag = mods.mag; this.shift = mods.shiftMax; this.skill = mods.skillMax; this.ult = ultStart; this.vel.set(0, 0, 0); this.pitch = 0; this.yaw = Math.atan2(x, z); this.grounded = false; this.teleport(x, 0.05, z); }
   teleport(x: number, y: number, z: number) { this.pos.set(x, y, z); this.body.setTranslation({ x, y: y + CENTER, z }, true); this.world.physics.propagateModifiedBodyPositionsToColliders(); }
-  eye(out = new THREE.Vector3()) { return out.set(this.pos.x, this.pos.y + EYE, this.pos.z); }
-  chest(out = new THREE.Vector3()) { return out.set(this.pos.x, this.pos.y + 1.1, this.pos.z); }
+  eye(out = new THREE.Vector3()) { return out.set(this.pos.x, this.pos.y + EYE - STEALTH.low * this.crouch, this.pos.z); }
+  chest(out = new THREE.Vector3()) { return out.set(this.pos.x, this.pos.y + 1.1 - 0.4 * this.crouch, this.pos.z); }
+  /** 身高；潜行时蹲低，矮墙就能挡住 */
+  get tall() { return 1.85 - 0.55 * this.crouch; }
   forward(out = new THREE.Vector3()) { const c = Math.cos(this.pitch); return out.set(-Math.sin(this.yaw) * c, Math.sin(this.pitch), -Math.cos(this.yaw) * c); }
   private wish(mx: number, mz: number) { const s = Math.sin(this.yaw), c = Math.cos(this.yaw), v = new THREE.Vector3(mx * c - mz * s, 0, -mx * s - mz * c); return v.lengthSq() > 1 ? v.normalize() : v; }
   get running() { return this.runT >= PLAYER.runDelay; }
@@ -47,7 +49,7 @@ export class Fighter implements Nums {
 
   step(c: Cmd): StepResult {
     const m = this.mods, h = HEROES[this.hero], on = (b: number) => (c.b & b) !== 0, out: StepResult = { swing: -1, strike: -1, cast: 0, volley: false, punch: 0, beam: false, shift: false, skill: false, ult: false, jumped: false, pad: false, reloading: false, guard: false, landed: 0, blink: null };
-    this.yaw = c.a; this.pitch = c.p; for (const k of ['atkCd', 'altCd', 'comboT', 'cloakT', 'slowT', 'rootT', 'stunT', 'rageT', 'ultT', 'padCd', 'jetT', 'parryT', 'guardCd'] as const) this[k] = Math.max(0, this[k] - STEP);
+    this.yaw = c.a; this.pitch = c.p; this.crouch = clamp(this.crouch + (on(BTN.sneak) ? 1 : -1) * STEP * 7, 0, 1); for (const k of ['atkCd', 'altCd', 'comboT', 'cloakT', 'slowT', 'rootT', 'stunT', 'rageT', 'ultT', 'padCd', 'jetT', 'parryT', 'guardCd'] as const) this[k] = Math.max(0, this[k] - STEP);
     if (this.shift < m.shiftMax && (this.shiftCd -= STEP) <= 0) { this.shift++; this.shiftCd = this.shift < m.shiftMax ? m.shiftCd : 0; } if (this.skill < m.skillMax && (this.skillCd -= STEP) <= 0) { this.skill++; this.skillCd = this.skill < m.skillMax ? m.skillCd : 0; }
     const free = this.stunT <= 0, mobile = free && this.rootT <= 0; if (this.comboT <= 0) this.combo = 0;
 
@@ -63,8 +65,8 @@ export class Fighter implements Nums {
     if (on(BTN.shift) && mobile && this.shift > 0 && this.moveK === 0) {
       const d = c.x || c.z ? this.wish(c.x, c.z).normalize() : this.wish(0, 1).normalize(); let ok = true;
       if (this.hero === 'warden') { const e = this.eye(), f = this.forward(), hit = this.world.ray(e, f, SPELL.hook.range); if (hit && hit.t > 3) { const t = e.addScaledVector(f, hit.t - 0.7); this.mx = t.x; this.my = Math.max(0.4, t.y - 0.6); this.mz = t.z; this.moveK = MOVE.hook; this.moveT = SPELL.hook.time; } else ok = false; }
-      else if (this.hero === 'rivet') { this.vel.set(d.x * 11, 12.5, d.z * 11); this.grounded = false; this.jetT = 0.9; }
-      else if (this.hero === 'binder') { out.blink = this.pos.clone(); this.slide(0, 0.45, 0); for (let i = 0; i < 8; i++) this.slide(d.x, 0, d.z); this.vel.set(d.x * 4, 0, d.z * 4); }
+      else if (this.hero === 'rivet') { this.vel.set(d.x * SPELL.leap[0], SPELL.leap[1], d.z * SPELL.leap[0]); this.grounded = false; this.jetT = 0.9; }
+      else if (this.hero === 'binder') { out.blink = this.pos.clone(); this.slide(0, 0.45, 0); for (let i = 0; i < SPELL.blink; i++) this.slide(d.x, 0, d.z); this.vel.set(d.x * 4, 0, d.z * 4); }
       else { this.mx = d.x; this.mz = d.z; this.moveK = MOVE.slide; this.moveT = 0.36; this.cloakT = Math.max(this.cloakT, 0.7); }
       if (ok) { this.shift--; if (this.shiftCd <= 0) this.shiftCd = m.shiftCd; if (m.ghost) this.cloakT = Math.max(this.cloakT, 1.5); out.shift = true; }
     }
@@ -72,12 +74,12 @@ export class Fighter implements Nums {
     // —— 移动 ——
     const was = this.grounded, fall = this.vel.y;
     if (this.moveK && (!mobile || (this.moveT -= STEP) <= 0)) { if (this.moveK !== MOVE.hook) this.vel.multiplyScalar(0.35); this.moveK = 0; this.moveT = 0; }
-    if (this.moveK === MOVE.slide) this.vel.set(this.mx * 21, -2, this.mz * 21); else if (this.moveK === MOVE.punch) this.vel.set(this.mx * 27, -1, this.mz * 27);
+    if (this.moveK === MOVE.slide) this.vel.set(this.mx * SPELL.glide, -2, this.mz * SPELL.glide); else if (this.moveK === MOVE.punch) this.vel.set(this.mx * SPELL.punch.speed, -1, this.mz * SPELL.punch.speed);
     else if (this.moveK === MOVE.hook) { const d = new THREE.Vector3(this.mx, this.my, this.mz).sub(this.pos), l = d.length(); if (l < 1.6 || on(BTN.jump)) { this.moveK = 0; this.vel.multiplyScalar(0.45); this.vel.y = Math.max(this.vel.y, 6); } else this.vel.copy(d.divideScalar(l)).multiplyScalar(SPELL.hook.speed); }
     else {
       this.runT = c.z > 0.5 && !on(BTN.sneak) && !busy && this.swingT <= 0 && this.atkCd <= 0 && this.reloadT <= 0 ? Math.min(PLAYER.runDelay, this.runT + STEP) : 0;
-      const sp = !mobile ? 0 : m.speed * (on(BTN.sneak) ? STEALTH.speed : 1) * (this.running ? PLAYER.runMul : 1) * (this.slowT > 0 ? 0.65 : 1) * (busy ? (this.hero === 'warden' ? 0.55 : 0.75) : 1) * (this.hunting ? 1.25 : 1) * (this.cloakT > 0 ? 1.12 : 1), moving = c.x !== 0 || c.z !== 0, w = this.wish(c.x, c.z).multiplyScalar(sp), k = 1 - Math.exp(-(this.grounded ? 14 : this.jetT > 0 ? 1.4 : moving ? 3.5 : 0.15) * STEP);
-      this.vel.x += (w.x - this.vel.x) * k; this.vel.z += (w.z - this.vel.z) * k; this.vel.y -= PLAYER.gravity * STEP; if (this.swingT > 0 && h.melee && this.grounded && moving) { const f = this.forward().setY(0).normalize(); this.vel.x += f.x * 9 * STEP * 3; this.vel.z += f.z * 9 * STEP * 3; } // 挥砍时略微前探
+      const sp = !mobile ? 0 : m.speed * (on(BTN.sneak) ? STEALTH.speed : 1) * (this.running ? PLAYER.runMul : 1) * (this.slowT > 0 ? 0.65 : 1) * (busy ? (this.hero === 'warden' ? 0.55 : 0.75) : 1) * (this.hunting ? 1.25 : 1) * (this.cloakT > 0 ? 1.12 : 1), moving = c.x !== 0 || c.z !== 0, w = this.wish(c.x, c.z).multiplyScalar(sp), k = 1 - Math.exp(-(this.grounded ? 10 : this.jetT > 0 ? 1.4 : moving ? 3.5 : 0.15) * STEP);
+      this.vel.x += (w.x - this.vel.x) * k; this.vel.z += (w.z - this.vel.z) * k; this.vel.y -= PLAYER.gravity * STEP; if (this.swingT > 0 && h.melee && this.grounded && moving) { const f = this.forward().setY(0).normalize(); this.vel.x += f.x * 19 * STEP; this.vel.z += f.z * 19 * STEP; } // 挥砍时略微前探
     }
     const want = this.vel.y * STEP, mv = this.slide(this.vel.x * STEP, want, this.vel.z * STEP); this.grounded = this.kcc.computedGrounded() && this.vel.y <= 0.01;
     if (this.grounded) { if (!was && fall < -3) out.landed = -fall; if (this.moveK === 0) this.vel.y = -1; this.airJ = 0; this.jetT = 0; } else if (this.vel.y > 0 && mv.y < want * 0.3) this.vel.y = 0;
@@ -104,8 +106,8 @@ const LOOSE = new Set([ULT_KEY]); // 大招充能的细微差异不值得校正
 export function differs(a: FighterState, b: FighterState) { const far = (u: number[], v: number[], e: number) => u.some((x, i) => Math.abs(x - v[i]) > e); return far(a.p, b.p, 0.01) || far(a.v, b.v, 0.05) || a.n.some((x, i) => !LOOSE.has(i) && Math.abs(x - b.n[i]) > 0.03); }
 
 /** 射线与人形的命中检测；pos 是脚底位置，pad 放宽判定（法术比子弹宽容） */
-export function rayBody(pos: THREE.Vector3, s: number, o: THREE.Vector3, d: THREE.Vector3, pad = 0): number | null {
-  const w = 0.42 * s + pad, hit = new THREE.Ray(o, d).intersectBox(new THREE.Box3(new THREE.Vector3(pos.x - w, pos.y - pad, pos.z - w), new THREE.Vector3(pos.x + w, pos.y + 1.85 * s + pad, pos.z + w)), new THREE.Vector3()); return hit ? hit.distanceTo(o) : null;
+export function rayBody(pos: THREE.Vector3, s: number, o: THREE.Vector3, d: THREE.Vector3, pad = 0, tall = 1.85): number | null {
+  const w = 0.42 * s + pad, hit = new THREE.Ray(o, d).intersectBox(new THREE.Box3(new THREE.Vector3(pos.x - w, pos.y - pad, pos.z - w), new THREE.Vector3(pos.x + w, pos.y + tall * s + pad, pos.z + w)), new THREE.Vector3()); return hit ? hit.distanceTo(o) : null;
 }
 /** 近战锥形判定：目标是否在身前 reach 米、夹角余弦大于 arc 的范围内 */
 export function inSwing(eye: THREE.Vector3, yaw: number, pitch: number, pos: THREE.Vector3, scale: number, reach: number, arc: number) {

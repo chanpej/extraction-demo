@@ -72,13 +72,13 @@ export class Monster {
 
     if (this.windT > 0) {
       this.face(dx, dz, dt * 0.6); if ((this.windT -= dt) > 0) return; this.windT = 0; this.cd = def.cooldown * rnd(0.85, 1.25);
-      if (this.windK === 'pounce') { this.windK = 'claw'; const v = Math.min(21, Math.max(9, dist / 0.4 + 2)); this.leap.set((dx / Math.max(dist, 0.1)) * v, 0, (dz / Math.max(dist, 0.1)) * v); this.leapT = 0.46; this.yaw = Math.atan2(dx, dz); return; }
+      if (this.windK === 'pounce') { this.windK = 'claw'; const v = Math.min(16.5, Math.max(7, dist / 0.52 + 1.5)); this.leap.set((dx / Math.max(dist, 0.1)) * v, 0, (dz / Math.max(dist, 0.1)) * v); this.leapT = 0.6; this.yaw = Math.atan2(dx, dz); return; }
       if (def.melee && (!def.burst || dist < def.melee * 1.2)) { c.claw(this); if (def.stalk && Math.random() < 0.4) { this.state = 'stalk'; this.stalkT = this.patience - rnd(2.5, 4); this.path = []; this.repath = 0; } } else { this.shots = def.burst; this.gap = 0; } return;
     }
     if (this.shots > 0) { this.face(dx, dz, dt); if ((this.gap -= dt) <= 0) { this.gap = 0.2; this.shots--; const s = def.scale, from = new THREE.Vector3(this.pos.x + Math.sin(this.yaw) * 0.6 * s, 1.35 * s, this.pos.z + Math.cos(this.yaw) * 0.6 * s), d = this.last.clone().sub(from); d.y -= 0.4; d.normalize(); const e = this.boss ? 0.16 : 0.05; for (const k of ['x', 'y', 'z'] as const) d[k] += (Math.random() - 0.5) * e; c.spit(this, from, d.normalize()); } return; }
     if (!this.visible) { if (this.repath <= 0) { this.repath = 0.8; this.path = nav.path(this.pos, leash ? this.home : this.last); } this.walk(dt, def.speed); if (this.lostT > 6) { this.state = 'search'; this.repath = 0; } return; }
     this.face(dx, dz, dt); if (this.boss && (this.special -= dt) <= 0 && dist < 16) { this.special = 9; c.howl(this); }
-    if (def.pounce && this.pounceCd <= 0 && this.cd <= 0 && dist > 3.2 && dist < 9 && nav.clearLine(this.pos, this.last)) { this.pounceCd = rnd(4.5, 8); this.windK = 'pounce'; this.windT = 0.6 * this.wind; return; }
+    if (def.pounce && this.pounceCd <= 0 && this.cd <= 0 && dist > 3.2 && dist < 9 && nav.clearLine(this.pos, this.last)) { this.pounceCd = rnd(4.5, 8); this.windK = 'pounce'; this.windT = 0.72 * this.wind; return; }
     if (this.cd <= 0 && (dist < def.range || (def.burst > 0 && dist < (def.melee ? 24 : def.range)))) { this.windK = 'claw'; this.windT = def.windup * this.wind; return; }
     if (this.repath <= 0) { this.repath = def.melee ? 0.35 : rnd(0.9, 1.9); const near = def.melee ? this.last : dist > def.range * 0.8 ? this.last : dist < 7 ? { x: this.pos.x - dx, z: this.pos.z - dz } : nav.randomNear(this.pos.x, this.pos.z, 2, 5); if (near && !leash) this.path = def.melee && dist > 1 && nav.clearLine(this.pos, this.last) ? [{ x: this.last.x, z: this.last.z }] : nav.path(this.pos, near); else if (leash) this.path = nav.path(this.pos, this.home); }
     if (!def.melee || dist > def.range * 0.86) this.walk(dt, def.speed, false);

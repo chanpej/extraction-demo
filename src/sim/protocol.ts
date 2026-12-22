@@ -17,7 +17,7 @@ export interface MemberInfo { name: string; hero: HeroId; level: number; host: b
 export interface Score { name: string; hero: HeroId; bot: boolean; out: boolean; value: number; kills: number; you?: boolean }
 /** [编号, x, y, z, yaw, pitch, 标记位, 生命比例] */
 export type Pose = [number, number, number, number, number, number, number, number];
-export const FLAG = { cloak: 1, invul: 2, ult: 4, reveal: 8, ally: 16, slow: 32, block: 64, charge: 128, rage: 256, stun: 512, beam: 1024, root: 2048 };
+export const FLAG = { cloak: 1, invul: 2, ult: 4, reveal: 8, ally: 16, slow: 32, block: 64, charge: 128, rage: 256, stun: 512, beam: 1024, root: 2048, low: 4096 };
 /** [编号, 种类序号, x, z, yaw, 生命比例, 标记位] 标记位 1 蓄力中 2 已惊醒 4 跟踪中 8 透视 16 扑击中 32 力竭 64 蓄力扑击 128 即将命中（弹反提示） 512 眩晕 2048 定身 */
 export type MonsterPose = [number, number, number, number, number, number, number];
 export interface SelfState { f: FighterState; hp: [number, number, number]; mx: [number, number, number]; san: number; dread: number; med: [number, number]; ex: [number, number]; k: number; lv: number; xp: number; inv: boolean; /** 遗物冷却与引导 [剩余, 总长, 引导进度] */ rl: [number, number, number] }

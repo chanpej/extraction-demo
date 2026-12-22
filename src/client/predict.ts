@@ -21,7 +21,7 @@ export class Predictor {
 }
 
 /** 输入缓冲：稍早按下的键先记着，能用时立刻生效，连点和落地起跳才不会丢 */
-const HOLD: [number, number][] = [[BTN.fire, 0.28], [BTN.jump, 0.13], [BTN.shift, 0.16], [BTN.skill, 0.2], [BTN.ult, 0.2]];
+const HOLD: [number, number][] = [[BTN.fire, 0.34], [BTN.jump, 0.13], [BTN.shift, 0.16], [BTN.skill, 0.2], [BTN.ult, 0.2]];
 export class InputBuffer {
   private left = new Map<number, number>(); private once = 0;
   press(b: number) { const t = HOLD.find(h => h[0] === b)?.[1]; if (t) this.left.set(b, t); else this.once |= b; }

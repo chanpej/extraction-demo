@@ -25,7 +25,7 @@ const SW: Record<'warden' | 'rivet', Key[][]> = {
 };
 const BLOCK: Hand = H(0.24, -0.16, 0.42, -0.92, 0.34, 0.12, 0, 0.1, 1), GUARD_L: Hand = H(-0.2, -0.05, 0.46, -0.92, 0.34, 0.12, 0, 0.1, 1);
 export type ActKind = 'swing' | 'cast' | 'punch' | 'hook' | 'skill' | 'claw' | 'none';
-export interface Hold { block: boolean; charge: boolean; beam: boolean; wind: boolean; chant: boolean; stalk?: boolean; coil?: boolean; leap?: boolean; tired?: boolean; still?: boolean }
+export interface Hold { block: boolean; charge: boolean; beam: boolean; wind: boolean; chant: boolean; stalk?: boolean; coil?: boolean; leap?: boolean; tired?: boolean; still?: boolean; low?: boolean }
 export const FREE: Hold = { block: false, charge: false, beam: false, wind: false, chant: false };
 
 const mixH = (a: Hand, b: Hand, k: number) => a.map((v, i) => v + (b[i] - v) * k) as Hand;
