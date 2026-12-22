@@ -2,54 +2,49 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>搜打撤 Demo</title><link rel="icon" href="data:,">
+<title>海克斯撤离</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2l12 7v14l-12 7-12-7V9z' fill='%2317212b' stroke='%2366d9ff' stroke-width='2'/%3E%3Cpath d='M16 8l5 8-5 8-5-8z' fill='%2366d9ff'/%3E%3C/svg%3E">
 </head>
 <body>
 <canvas id="view"></canvas>
-<div id="loading">加载中…</div>
+<div id="loading"><div class="hexload"></div><p id="loadMsg">正在部署战区…</p></div>
 
 <div id="hud" class="hidden">
-  <div id="vignette"></div><div id="hurtdir"><i></i></div>
+  <div id="ultGlow"></div><div id="cloak"></div><div id="scope" class="hidden"><i></i><i></i><b></b></div><div id="world"></div><div id="hurtdir"><i></i></div>
   <div id="cross"><i></i><i></i><i></i><i></i><b></b></div><div id="hitmark"><i></i><i></i></div>
-  <div id="top"><div id="timer"></div><div id="killInfo"></div><div id="threat"></div><div id="pending" class="hidden"></div></div>
-  <div id="toasts"></div><div id="prompt" class="hidden"></div>
-  <div id="extract" class="hidden">正在撤离，留在光圈内<div class="track"><div id="extractBar"></div></div></div>
-  <div id="health"><div id="augRow"></div><div class="lv"><span id="lvl"></span><div class="track"><div id="xpBar"></div></div></div><div class="num"><span id="hpText"></span><small id="hpMax"></small></div><div class="bar"><i id="barHp"></i><i id="barArmor"></i><i id="barShield"></i></div><div id="bagInfo"></div></div>
-  <div id="skUlt" class="ult"><span id="skUltT"></span><small>Q 过载</small></div>
+  <div id="mapBox"><canvas id="minimap" width="220" height="220"></canvas></div>
+  <div id="top"><div id="timer"></div><div id="threat" title="威胁等级"></div><div id="status"></div></div>
+  <div id="objective"></div><div id="feed"></div><div id="notes"></div>
+  <div id="banner"><h2 id="bannerT"></h2><p id="bannerS"></p></div>
+  <div id="pending" class="hidden"></div><div id="prompt" class="hidden"></div>
+  <div id="casting" class="hidden"><div class="track"><div id="castBar"></div></div></div>
+  <div id="extract" class="hidden"><span id="extractT"></span><div class="track"><div id="extractBar"></div></div></div>
+  <div id="health"><div id="augRow"></div><div class="lv"><span id="lvl"></span><div class="track"><div id="xpBar"></div></div></div><div class="hp"><span id="hpText"></span><small id="hpMax"></small></div><div id="bar"><i id="barHp"></i><i id="barArmor"></i><i id="barShield"></i></div><div id="bagInfo"></div></div>
+  <div id="ult"><div><span id="ultIco"></span><b id="ultT"></b></div><small id="ultName"></small></div>
   <div id="right">
-    <div class="skills"><div id="skMed" class="sk"><span id="skMedT"></span><small>H 医疗</small></div><div id="skDash" class="sk"><span id="skDashT"></span><small>Shift 冲刺</small></div><div id="skNade" class="sk"><span id="skNadeT"></span><small>E 榴弹</small></div></div>
-    <div class="gun"><span id="ammo"></span><small id="reserve"></small><div id="gunName"></div></div>
+    <div class="skills">
+      <div id="skMed" class="sk sm"><span>💊</span><b id="skMedT"></b><small>H</small></div><div id="skCell" class="sk sm"><span>🔌</span><b id="skCellT"></b><small>G</small></div>
+      <div id="skDash" class="sk"><span>💨</span><b id="skDashT"></b><small>Shift 冲刺</small></div><div id="skSkill" class="sk"><span id="skillIco"></span><b id="skSkillT"></b><small>E <u id="skillName"></u></small></div>
+    </div>
+    <div class="gun"><div id="gunIco"></div><div><span id="ammo"></span><small id="reserve"></small></div><div id="gunName"></div></div>
   </div>
 </div>
 
 <div id="panel" class="hidden">
-  <div class="col" id="boxCol"><h3 id="boxName"></h3><div id="boxItems" class="items"></div></div>
-  <div class="col"><h3 id="bagName"></h3><div id="bagItems" class="items"></div></div>
-  <footer><span id="bagTip"></span><button id="closeBag">关闭</button></footer>
+  <div class="col" id="boxCol"><h3 id="boxName"></h3><div id="boxItems" class="grid"></div><button data-act="takeAll">[F] 全部拿取</button></div>
+  <div class="col"><div id="gearRow"></div><h3 id="bagName"></h3><div id="bagItems" class="grid"></div></div>
+  <footer><span>左键：拿取 / 装备 / 使用　右键：丢弃</span><button data-act="closeBag">[Tab] 关闭</button></footer>
 </div>
+<div id="choose" class="hidden"><h2>选择海克斯</h2><div id="cards"></div><button id="reroll" data-act="reroll"></button><p id="chooseTip" class="dim"></p></div>
+<div id="pause" class="screen hidden"><h2 id="pauseT"></h2><button class="main" data-act="resume">继续</button><div id="pauseSet"></div><button data-act="quit">放弃行动（丢失携带的一切）</button></div>
+<div id="result" class="screen hidden"></div>
 
-<div id="pause" class="screen hidden"><h2 id="pauseTitle">已暂停</h2><div id="pauseBuild" class="items build"></div><button id="resume" class="main">继续</button><button id="quit">放弃行动（丢失背包物资）</button></div>
-
-<div id="choose" class="screen hidden"><h2>选择海克斯</h2><div id="cards"></div><button id="reroll"></button><p class="dim">游戏已暂停 · 按 1 / 2 / 3 或点击选择</p></div>
-
-<div id="menu" class="screen">
-  <h1>搜 · 打 · 撤</h1><p id="record" class="dim"></p>
-  <div class="cards">
-    <section><h3>仓库</h3><div id="stash" class="items"></div><button id="sell"></button></section>
-    <section><h3>出击准备 <span id="money"></span></h3><div id="shop"></div><p class="dim">购买的装备只在这一局有效。</p></section>
-    <section><h3>操作</h3><dl><dt>WASD / 空格</dt><dd>移动 / 跳跃</dd><dt>左键 / 右键</dt><dd>射击 / 瞄准</dd><dt>1 2 / 滚轮</dt><dd>切换武器</dd><dt>R / F / Tab</dt><dd>换弹 / 搜索 / 背包</dd><dt>Shift / E</dt><dd>冲刺 / 榴弹</dd><dt>C</dt><dd>升级后选择海克斯</dd><dt>Q / H</dt><dd>过载大招 / 医疗包</dd></dl></section>
-  </div>
-  <div class="row"><button id="start" class="main"></button><button id="goOnline" class="main alt">联机对战</button></div>
+<div id="menu" class="hidden">
+  <header><div class="logo"><svg viewBox="0 0 32 32"><path d="M16 2l12 7v14l-12 7-12-7V9z" fill="none" stroke="#66d9ff" stroke-width="2"/><path d="M16 8l5 8-5 8-5-8z" fill="#66d9ff"/></svg><h1>海克斯撤离</h1></div><nav id="tabs"></nav><div id="who"></div></header>
+  <main id="page"></main>
+  <div id="agentCard"></div><div id="go"></div>
 </div>
-
-<div id="online" class="screen hidden">
-  <h1>联机对战</h1><p id="netMsg" role="status"></p>
-  <form id="joinBox" class="card"><label>昵称<input id="nick" maxlength="12" autocomplete="off"></label><label>房间号<input id="code" maxlength="4" autocomplete="off" placeholder="留空则新建房间"></label><button class="main" id="join">进入</button></form>
-  <div id="lobby" class="card hidden"><p>房间号 <b id="roomCode"></b></p><ul id="members"></ul><div id="lastGame"></div><button id="copyLink">复制邀请链接</button><button id="startMatch" class="main">开始对局</button></div>
-  <button id="leaveOnline">返回主菜单</button>
-</div>
-
-<div id="result" class="screen hidden"><h1 id="resTitle"></h1><p id="resReason"></p><p id="resStats"></p><div id="resItems" class="items"></div><div id="resBuild" class="items build"></div><button id="again" class="main">返回基地</button></div>
-<script type="module" src="/src/main.ts"></script>
+<div id="toast" role="status"></div><div id="net" class="hidden" role="status"></div><div id="fps" class="hidden"></div>
+<script type="module" src="/src/client/main.ts"></script>
 </body>
 </html>

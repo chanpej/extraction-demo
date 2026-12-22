@@ -7,7 +7,7 @@ const gameServer = (): Plugin => ({
   async configureServer(s) {
     if (process.env.VITEST || !s.httpServer) return;
     const { attachGameServer } = (await s.ssrLoadModule('/server/attach.ts')) as typeof import('./server/attach');
-    await attachGameServer(s.httpServer as Server);
+    await attachGameServer(s.httpServer as Server, { db: 'data/dev.db' });
   },
 });
-export default defineConfig({ plugins: [gameServer()], build: { target: 'es2022', chunkSizeWarningLimit: 6000 } });
+export default defineConfig({ plugins: [gameServer()], server: { watch: { ignored: ['**/data/**'] } }, build: { target: 'es2022', chunkSizeWarningLimit: 6000 } });

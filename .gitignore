@@ -1,6 +1,8 @@
 node_modules/
 dist/
 dist-server/
+.sim/
+data/
 *.log
 .DS_Store
 .env
