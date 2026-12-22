@@ -12,6 +12,7 @@ export class Player {
   yaw = 0; pitch = 0; grounded = false;
   hp = 0; shield = 0; armor = 0; sinceHit = 99;
   dashes = 0; dashCd = 0; dashT = 0; grenadeCd = 0; ult = 0; ultT = 0; medT = 0;
+  maxHp = 0; maxShield = 0; shieldDelay = 0; speedMul = 1; dashMax = 0;
   private dashDir = new THREE.Vector3();
   private body: RAPIER.RigidBody;
   private col: RAPIER.Collider;
@@ -29,8 +30,9 @@ export class Player {
 
   reset(x: number, z: number, armor: number) {
     this.vel.set(0, 0, 0); this.pitch = 0; this.yaw = Math.atan2(x, z);
-    this.hp = PLAYER.hp; this.shield = PLAYER.shield; this.armor = armor; this.sinceHit = 99;
-    this.dashes = PLAYER.dashMax; this.dashCd = this.dashT = this.grenadeCd = this.ult = this.ultT = this.medT = 0;
+    this.maxHp = PLAYER.hp; this.maxShield = PLAYER.shield; this.shieldDelay = PLAYER.shieldDelay; this.speedMul = 1; this.dashMax = PLAYER.dashMax;
+    this.hp = this.maxHp; this.shield = this.maxShield; this.armor = armor; this.sinceHit = 99;
+    this.dashes = this.dashMax; this.dashCd = this.dashT = this.grenadeCd = this.ult = this.ultT = this.medT = 0;
     this.teleport(x, 0.05, z);
   }
   teleport(x: number, y: number, z: number) {
@@ -64,17 +66,17 @@ export class Player {
   }
   update(dt: number, mx: number, mz: number, slow: number) {
     this.sinceHit += dt;
-    if (this.sinceHit > PLAYER.shieldDelay) this.shield = Math.min(PLAYER.shield, this.shield + PLAYER.shieldRegen * dt);
+    if (this.sinceHit > this.shieldDelay) this.shield = Math.min(this.maxShield, this.shield + PLAYER.shieldRegen * dt);
     this.grenadeCd = Math.max(0, this.grenadeCd - dt);
     this.ultT = Math.max(0, this.ultT - dt);
-    if (this.dashes < PLAYER.dashMax && (this.dashCd -= dt) <= 0) { this.dashes++; this.dashCd = this.dashes < PLAYER.dashMax ? PLAYER.dashCd : 0; }
+    if (this.dashes < this.dashMax && (this.dashCd -= dt) <= 0) { this.dashes++; this.dashCd = this.dashes < this.dashMax ? PLAYER.dashCd : 0; }
 
     if (this.dashT > 0) {
       this.dashT -= dt;
       this.vel.copy(this.dashDir).multiplyScalar(PLAYER.dashSpeed);
       if (this.dashT <= 0) this.vel.multiplyScalar(0.3);
     } else {
-      const w = this.wish(mx, mz).multiplyScalar(PLAYER.speed * slow), k = 1 - Math.exp(-(this.grounded ? 14 : 4) * dt);
+      const w = this.wish(mx, mz).multiplyScalar(PLAYER.speed * this.speedMul * slow), k = 1 - Math.exp(-(this.grounded ? 14 : 4) * dt);
       this.vel.x += (w.x - this.vel.x) * k; this.vel.z += (w.z - this.vel.z) * k;
       this.vel.y -= PLAYER.gravity * dt;
     }

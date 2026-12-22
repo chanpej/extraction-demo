@@ -4,7 +4,7 @@ import type { P2 } from './nav';
 import type { World } from './world';
 
 export interface EnemyCtx {
-  world: World; playerEye: THREE.Vector3; playerAlive: boolean;
+  world: World; playerEye: THREE.Vector3; playerAlive: boolean; detect: number;
   shoot(from: THREE.Vector3, dir: THREE.Vector3, def: EnemyDef): void;
 }
 type State = 'patrol' | 'search' | 'combat';
@@ -12,14 +12,14 @@ const BOX = new THREE.BoxGeometry(1, 1, 1), DISC = new THREE.CircleGeometry(0.55
 
 export class Enemy {
   readonly def: EnemyDef; readonly group = new THREE.Group(); readonly pos: THREE.Vector3;
-  hp: number; state: State = 'patrol';
+  hp: number; readonly maxHp: number; state: State = 'patrol';
   private ghost: THREE.Mesh; private legs: THREE.Mesh[] = []; private skin: THREE.MeshStandardMaterial; private mats: THREE.Material[] = [];
   private path: P2[] = []; private lastSeen = new THREE.Vector3(); private seeT = 0; private lostT = 0; private repath = 0;
   private wait = Math.random() * 2; private cd = 1; private shots = 0; private gap = 0; private flash = 0; private walk = 0;
   private visible = false; private senseT = Math.random() * 0.15;
 
-  constructor(readonly kind: string, p: P2, private home: P2, scene: THREE.Scene) {
-    this.def = ENEMIES[kind]; this.hp = this.def.hp; this.pos = new THREE.Vector3(p.x, 0, p.z);
+  constructor(readonly kind: string, p: P2, private home: P2, scene: THREE.Scene, hpMul = 1) {
+    this.def = ENEMIES[kind]; this.hp = this.maxHp = this.def.hp * hpMul; this.pos = new THREE.Vector3(p.x, 0, p.z);
     const heavy = kind === 'heavy';
     this.skin = new THREE.MeshStandardMaterial({ color: this.def.color, roughness: 0.5, metalness: 0.25 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x2e3640, roughness: 0.6, metalness: 0.4 }), eye = new THREE.MeshBasicMaterial({ color: 0xff3a2a });
@@ -59,7 +59,7 @@ export class Enemy {
     this.visible = false;
     if (!c.playerAlive) return;
     const dx = c.playerEye.x - this.pos.x, dz = c.playerEye.z - this.pos.z, dist = Math.hypot(dx, dz);
-    if (dist > (this.state === 'patrol' ? 30 : 45)) return;
+    if (dist > (this.state === 'patrol' ? 30 : 45) * c.detect) return;
     if (this.state === 'patrol' && dist > 5) {
       const a = this.group.rotation.y;
       if ((dx * Math.sin(a) + dz * Math.cos(a)) / dist < 0.35) return;

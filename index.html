@@ -11,10 +11,10 @@
 <div id="hud" class="hidden">
   <div id="vignette"></div><div id="hurtdir"><i></i></div>
   <div id="cross"><i></i><i></i><i></i><i></i><b></b></div><div id="hitmark"><i></i><i></i></div>
-  <div id="top"><div id="timer"></div><div id="killInfo"></div></div>
+  <div id="top"><div id="timer"></div><div id="killInfo"></div><div id="threat"></div><div id="pending" class="hidden"></div></div>
   <div id="toasts"></div><div id="prompt" class="hidden"></div>
   <div id="extract" class="hidden">正在撤离，留在光圈内<div class="track"><div id="extractBar"></div></div></div>
-  <div id="health"><div class="num"><span id="hpText"></span><small id="hpMax"></small></div><div class="bar"><i id="barHp"></i><i id="barArmor"></i><i id="barShield"></i></div><div id="bagInfo"></div></div>
+  <div id="health"><div id="augRow"></div><div class="lv"><span id="lvl"></span><div class="track"><div id="xpBar"></div></div></div><div class="num"><span id="hpText"></span><small id="hpMax"></small></div><div class="bar"><i id="barHp"></i><i id="barArmor"></i><i id="barShield"></i></div><div id="bagInfo"></div></div>
   <div id="skUlt" class="ult"><span id="skUltT"></span><small>Q 过载</small></div>
   <div id="right">
     <div class="skills"><div id="skMed" class="sk"><span id="skMedT"></span><small>H 医疗</small></div><div id="skDash" class="sk"><span id="skDashT"></span><small>Shift 冲刺</small></div><div id="skNade" class="sk"><span id="skNadeT"></span><small>E 榴弹</small></div></div>
@@ -28,19 +28,21 @@
   <footer><span id="bagTip"></span><button id="closeBag">关闭</button></footer>
 </div>
 
-<div id="pause" class="screen hidden"><h2>已暂停</h2><button id="resume" class="main">继续</button><button id="quit">放弃行动（丢失背包物资）</button></div>
+<div id="pause" class="screen hidden"><h2>已暂停</h2><div id="pauseBuild" class="items build"></div><button id="resume" class="main">继续</button><button id="quit">放弃行动（丢失背包物资）</button></div>
+
+<div id="choose" class="screen hidden"><h2>选择海克斯</h2><div id="cards"></div><button id="reroll"></button><p class="dim">游戏已暂停 · 按 1 / 2 / 3 或点击选择</p></div>
 
 <div id="menu" class="screen">
   <h1>搜 · 打 · 撤</h1><p id="record" class="dim"></p>
   <div class="cards">
     <section><h3>仓库</h3><div id="stash" class="items"></div><button id="sell"></button></section>
     <section><h3>出击准备 <span id="money"></span></h3><div id="shop"></div><p class="dim">购买的装备只在这一局有效。</p></section>
-    <section><h3>操作</h3><dl><dt>WASD / 空格</dt><dd>移动 / 跳跃</dd><dt>左键 / 右键</dt><dd>射击 / 瞄准</dd><dt>1 2 / 滚轮</dt><dd>切换武器</dd><dt>R / F / Tab</dt><dd>换弹 / 搜索 / 背包</dd><dt>Shift / E</dt><dd>冲刺 / 榴弹</dd><dt>Q / H</dt><dd>过载大招 / 医疗包</dd></dl></section>
+    <section><h3>操作</h3><dl><dt>WASD / 空格</dt><dd>移动 / 跳跃</dd><dt>左键 / 右键</dt><dd>射击 / 瞄准</dd><dt>1 2 / 滚轮</dt><dd>切换武器</dd><dt>R / F / Tab</dt><dd>换弹 / 搜索 / 背包</dd><dt>Shift / E</dt><dd>冲刺 / 榴弹</dd><dt>C</dt><dd>升级后选择海克斯</dd><dt>Q / H</dt><dd>过载大招 / 医疗包</dd></dl></section>
   </div>
   <button id="start" class="main"></button>
 </div>
 
-<div id="result" class="screen hidden"><h1 id="resTitle"></h1><p id="resReason"></p><p id="resStats"></p><div id="resItems" class="items"></div><button id="again" class="main">返回基地</button></div>
+<div id="result" class="screen hidden"><h1 id="resTitle"></h1><p id="resReason"></p><p id="resStats"></p><div id="resItems" class="items"></div><div id="resBuild" class="items build"></div><button id="again" class="main">返回基地</button></div>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

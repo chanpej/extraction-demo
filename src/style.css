@@ -42,3 +42,11 @@ h1{font-size:52px;font-style:italic;letter-spacing:4px;line-height:1.1}#result h
 .cards{display:flex;flex-wrap:wrap;gap:16px;justify-content:center;width:min(1080px,100%)}.cards section{flex:1 1 280px;background:#141e28d8;border:1px solid #ffffff24;border-radius:10px;padding:16px;text-align:left;display:flex;flex-direction:column;gap:8px}.cards .items{height:190px}
 #money{float:right;color:#ffcf6b}.buy{display:grid;grid-template-columns:1fr auto;width:100%;text-align:left;margin-bottom:6px}.buy span{grid-row:2;color:#a9b8c6;font-size:12px}.buy em{grid-row:1/3;grid-column:2;align-self:center;font-style:normal;color:#ffcf6b}.buy.on{border-color:#5dffa0;background:#5dffa026}
 dl{display:grid;grid-template-columns:auto 1fr;gap:5px 16px}dt{color:#7fe9ff}dd{margin:0}
+.silver{--t:#c3d2e0}.gold{--t:#ffc44d}.prism{--t:#e58bff}
+#threat{color:#ff8a7a;font-weight:700}#pending{margin-top:6px;padding:5px 14px;border-radius:6px;background:#4b2a6ed0;border:1px solid #d9a8ff;font-weight:700}
+#augRow{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px}#augRow i{width:30px;height:30px;display:grid;place-items:center;font-style:normal;font-size:16px;background:#101820b0;border:2px solid var(--t);border-radius:5px}
+.lv{display:flex;align-items:center;gap:8px;font-weight:700;margin-bottom:4px}.lv .track{flex:1;margin:0;height:6px}#xpBar{height:100%;background:#d9a8ff}
+#cards{display:flex;flex-wrap:wrap;justify-content:center;gap:18px}
+.aug{width:230px;min-height:270px;display:flex;flex-direction:column;align-items:center;gap:10px;padding:18px;background:#172230;border:2px solid var(--t);border-radius:12px;box-shadow:0 0 18px color-mix(in srgb,var(--t) 35%,transparent)}
+.aug:hover:not(:disabled){background:#24344a}.aug em{font-style:normal;color:var(--t);font-size:13px;font-weight:700}.aug .big{font-size:46px;line-height:1.2}.aug b{font-size:20px}.aug kbd{margin-top:auto;font:inherit;font-weight:700;color:var(--t)}
+.build{width:min(560px,92vw);max-height:200px}.build .item{border-left-color:var(--t);grid-template-columns:34px 100px 1fr}#choose{background:#0e1720d0}

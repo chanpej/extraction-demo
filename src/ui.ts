@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { ITEMS, PLAYER, RARITY_COLOR, SHOP, WEAPONS, type ShopId } from './config';
+import { TIER_NAME, augment, xpNeed } from './augments';
+import { ITEMS, RARITY_COLOR, SHOP, WEAPONS, type ShopId } from './config';
 import { save, valueOf } from './save';
 import type { Game } from './game';
 
@@ -22,6 +23,8 @@ export class UI {
     $('quit').onclick = () => g.finish(false, '放弃行动');
     $('sell').onclick = () => g.sellAll();
     $('closeBag').onclick = () => g.closePanel();
+    $('reroll').onclick = () => g.reroll();
+    $('cards').onclick = e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-aug]'); if (b) g.pick(+b.dataset.aug!); };
     $('shop').onclick = e => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-shop]'); if (!b) return;
       const id = b.dataset.shop as ShopId; this.picked.has(id) ? this.picked.delete(id) : this.picked.add(id); this.menu();
@@ -31,7 +34,20 @@ export class UI {
       if (b.dataset.take) g.take(+b.dataset.take); else g.useBagItem(+b.dataset.bag!);
     };
   }
-  screen(name: 'menu' | 'hud' | 'result') { for (const s of ['menu', 'result']) show(s, s === name); show('hud', name === 'hud'); show('pause', false); show('panel', false); }
+  screen(name: 'menu' | 'hud' | 'result') { for (const s of ['menu', 'result']) show(s, s === name); show('hud', name === 'hud'); show('pause', false); show('panel', false); show('choose', false); }
+  choose(v: boolean) {
+    show('choose', v); if (!v) return;
+    const g = this.g;
+    $('cards').innerHTML = g.choices.map((id, i) => { const a = augment(id); return `<button class="aug ${a.tier}" data-aug="${i}"><em>${TIER_NAME[a.tier]}</em><span class="big">${a.icon}</span><b>${a.name}</b><span>${a.desc}</span><kbd>${i + 1}</kbd></button>`; }).join('');
+    ($('reroll') as HTMLButtonElement).disabled = g.rerolls <= 0; text('reroll', `[R] 刷新（剩 ${g.rerolls} 次）`);
+  }
+  /** 当前构筑：HUD 上显示图标，暂停和结算界面显示说明 */
+  build() {
+    const list = [...this.g.augs].map(augment);
+    $('augRow').innerHTML = list.map(a => `<i class="${a.tier}">${a.icon}</i>`).join('');
+    const full = list.map(a => `<div class="item ${a.tier}"><span class="ico">${a.icon}</span><span class="nm">${a.name}</span><span class="sub">${a.desc}</span></div>`).join('');
+    $('pauseBuild').innerHTML = full; $('resBuild').innerHTML = full;
+  }
   pause(v: boolean) { show('pause', v); }
   cost() { return SHOP.filter(s => this.picked.has(s.id)).reduce((a, s) => a + s.price, 0); }
   menu() {
@@ -45,7 +61,7 @@ export class UI {
   }
   result(win: boolean, reason: string, items: string[], kills: number, time: number) {
     $('result').classList.toggle('win', win); text('resTitle', win ? '撤离成功' : '行动失败'); text('resReason', reason);
-    text('resStats', `击杀 ${kills} · 用时 ${clock(time)} · ${win ? '带出' : '损失'}物资 ¥${valueOf(items)}`);
+    text('resStats', `等级 ${this.g.level} · 击杀 ${kills} · 用时 ${clock(time)} · ${win ? '带出' : '损失'}物资 ¥${valueOf(items)}`);
     $('resItems').innerHTML = items.map(i => itemHtml(i, 'disabled')).join('') || '<p class="dim">没有物资</p>';
   }
   panel() {
@@ -82,8 +98,8 @@ export class UI {
     const g = this.g, p = g.player, w = g.weapon, d = WEAPONS[g.wi];
     this.hitT -= dt; this.hurtT -= dt;
     $('hitmark').style.opacity = this.hitT > 0 ? '1' : '0'; $('hurtdir').style.opacity = String(Math.max(0, this.hurtT)); 
-    $('vignette').style.opacity = String(Math.max(this.hurtT * 0.6, p.hp < 50 ? 0.55 : 0));
-    const total = PLAYER.hp + PLAYER.shield + Math.max(p.armor, 0), bar = (id: string, v: number) => ($(id).style.width = `${(v / total) * 100}%`);
+    $('vignette').style.opacity = String(Math.max(this.hurtT * 0.6, p.hp < p.maxHp / 3 ? 0.55 : 0));
+    const total = p.maxHp + p.maxShield + Math.max(p.armor, 0), bar = (id: string, v: number) => ($(id).style.width = `${(v / total) * 100}%`);
     bar('barHp', p.hp); bar('barArmor', p.armor); bar('barShield', p.shield); text('hpText', `${Math.ceil(p.hp + p.armor + p.shield)}`);
     text('hpMax', `/ ${Math.ceil(total)}`);
     text('ammo', p.ultT > 0 ? '∞' : String(w.mag)); text('reserve', `/ ${w.reserve}`); text('gunName', `${d.name}${g.reloadT > 0 ? ' · 换弹中' : ''}`);
@@ -92,6 +108,8 @@ export class UI {
     cd('skNade', p.grenadeCd <= 0, p.grenadeCd > 0 ? p.grenadeCd.toFixed(1) : 'E');
     const meds = g.bag.filter(i => i === 'medkit').length; cd('skMed', meds > 0, p.medT > 0 ? p.medT.toFixed(1) : `×${meds}`);
     cd('skUlt', p.ult >= 1 || p.ultT > 0, p.ultT > 0 ? p.ultT.toFixed(1) : `${Math.floor(p.ult * 100)}%`);
+    text('lvl', `Lv ${g.level}`); $('xpBar').style.width = `${(g.xp / xpNeed(g.level)) * 100}%`;
+    show('pending', g.pending > 0); text('pending', `按 C 选择海克斯 ×${g.pending}`); text('threat', g.threat ? `威胁等级 ${g.threat}` : '');
     text('timer', clock(g.timeLeft)); $('timer').classList.toggle('low', g.timeLeft < 60);
     text('bagInfo', `背包 ${g.bagUsed}/${g.bagCap} · ¥${valueOf(g.bag)}`); text('killInfo', `击杀 ${g.kills} · 剩余敌人 ${g.enemies.length}`);
     show('prompt', !!prompt && !g.panelOpen); text('prompt', prompt);

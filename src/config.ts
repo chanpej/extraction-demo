@@ -41,13 +41,13 @@ export const WEAPONS: WeaponDef[] = [
 ];
 
 export interface EnemyDef {
-  name: string; hp: number; speed: number; damage: number; burst: number; shotGap: number; cooldown: number;
+  name: string; hp: number; speed: number; damage: number; xp: number; burst: number; shotGap: number; cooldown: number;
   range: number; projSpeed: number; spread: number; scale: number; color: number; tier: number;
 }
 export const ENEMIES: Record<string, EnemyDef> = {
-  guard: { name: '巡逻机兵', hp: 110, speed: 3.4, damage: 9, burst: 4, shotGap: 0.13, cooldown: 1.5, range: 24, projSpeed: 38, spread: 0.035, scale: 1, color: 0xd9643a, tier: 0 },
-  rusher: { name: '突袭机兵', hp: 70, speed: 5.6, damage: 13, burst: 2, shotGap: 0.18, cooldown: 1.0, range: 9, projSpeed: 30, spread: 0.06, scale: 0.88, color: 0xe0b32e, tier: 0 },
-  heavy: { name: '重装机兵', hp: 320, speed: 2.3, damage: 11, burst: 10, shotGap: 0.09, cooldown: 2.4, range: 28, projSpeed: 34, spread: 0.055, scale: 1.3, color: 0x8b3fb5, tier: 1 },
+  guard: { name: '巡逻机兵', hp: 110, speed: 3.4, damage: 9, xp: 40, burst: 4, shotGap: 0.13, cooldown: 1.5, range: 24, projSpeed: 38, spread: 0.035, scale: 1, color: 0xd9643a, tier: 0 },
+  rusher: { name: '突袭机兵', hp: 70, speed: 5.6, damage: 13, xp: 35, burst: 2, shotGap: 0.18, cooldown: 1.0, range: 9, projSpeed: 30, spread: 0.06, scale: 0.88, color: 0xe0b32e, tier: 0 },
+  heavy: { name: '重装机兵', hp: 320, speed: 2.3, damage: 11, xp: 90, burst: 10, shotGap: 0.09, cooldown: 2.4, range: 28, projSpeed: 34, spread: 0.055, scale: 1.3, color: 0x8b3fb5, tier: 1 },
 };
 
 export const PLAYER = {
@@ -56,6 +56,8 @@ export const PLAYER = {
   ultCharge: 900, ultTime: 7, bag: 12, bigBag: 18, medHeal: 80, medTime: 1.5,
 };
 export const RAID = { time: 8 * 60, extractHold: 10, extractRadius: 3.6 };
+/** 威胁等级：每隔 step 秒升一级，敌人更强、来一波追兵、掉落更好 */
+export const THREAT = { step: 75, max: 5, hp: 0.18, damage: 0.12, maxAlive: 18 };
 
 export const SHOP = [
   { id: 'armor', name: '复合护甲', desc: `开局 +${PLAYER.armor} 护甲`, price: 400 },
