@@ -1,9 +1,10 @@
 import RAPIER from '@dimforge/rapier3d-compat';
+import * as THREE from 'three';
 import { beforeAll, expect, it } from 'vitest';
 import { buildMods } from '../src/sim/build';
 import { Fighter, type Cmd } from '../src/sim/fighter';
 import { FREE_KIT } from '../src/sim/items';
-import { World } from '../src/sim/world';
+import { World, rockShape } from '../src/sim/world';
 
 let w: World;
 beforeAll(async () => { await RAPIER.init(); w = new World(); });
@@ -13,6 +14,8 @@ it('出生点、撤离点、空投点都在空地上，且互相走得通', () =
   for (const p of pts) { const e = w.nav.path(w.spawns[0], p).at(-1); expect(!!e && Math.hypot(e.x - p.x, e.z - p.z) < 1.2, JSON.stringify([p, e])).toBe(true); }
 });
 it('每个地面物资箱都够得着', () => { const bad = w.loot.filter(l => l.y < 1).filter(l => { const a = w.approach(l), e = a && w.nav.path(w.spawns[0], a).at(-1); return !a || !e || Math.hypot(e.x - a.x, e.z - a.z) > 1; }); expect(bad).toEqual([]); });
+it('高处的箱子都有支撑，不会悬空', () => { const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z), bad = w.loot.filter(l => l.y > 0.5).filter(l => !w.ray(V(l.x, l.y - 0.02, l.z), V(0, -1, 0), 0.15)); expect(bad).toEqual([]); });
+it('岩石网格没有无效顶点', () => { for (const r of w.rocks) expect(rockShape(r).position.every(Number.isFinite)).toBe(true); });
 it('机兵区域可达', () => { const bad = w.mechZones.filter(z => { const e = w.nav.path(w.spawns[0], z.p).at(-1); return !e || Math.hypot(e.x - z.p.x, e.z - z.p.z) > 2.5; }); expect(bad).toEqual([]); });
 it('弹跳板能把人送上高处', () => {
   const f = new Fighter(w, 'gale'), m = buildMods('gale', new Set(), {}, { pack: null });

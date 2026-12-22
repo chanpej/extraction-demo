@@ -15,7 +15,7 @@ export class Brain {
   private path: P2[] = []; private goal: P2 | null = null; private box: Box | null = null; private boxT = 0; private done = new Set<number>(); private lootT = 0;
   private strafe = 1; private strafeT = 0; private err = new THREE.Vector2(); private errT = 0; private bits = 0; private wantGun = 0; private gunT = 0;
   private stuckT = 0; private stuckP = new THREE.Vector3(); private side = 0; private leaving = false; private readonly greed: number; private readonly chase: number;
-  constructor(private room: Room, private me: Agent, private diff: number) { this.greed = 1500 + Math.random() * 3500; this.chase = 0.8 + Math.random() * 4; /* 丢失目标后追多久：有人谨慎，有人死追 */ this.yaw = me.f.yaw; }
+  constructor(private room: Room, private me: Agent, private diff: number) { this.greed = 2200 + Math.random() * 5000; this.chase = 0.8 + Math.random() * 4; /* 丢失目标后追多久：有人谨慎，有人死追 */ this.yaw = me.f.yaw; }
 
   private sense() {
     const me = this.me, eye = me.f.eye(); let best: Foe | null = null, score = Infinity;
@@ -33,7 +33,7 @@ export class Brain {
 
   private plan() {
     const me = this.me, room = this.room, f = me.f, value = valueOf(me.bag.map(i => i[1])), full = room.used(me) >= me.cap - 1;
-    if (!this.leaving && room.extractOpen && (value > this.greed || full || room.left < 150)) { this.leaving = true; this.box = null; }
+    if (!this.leaving && room.extractOpen && (value > this.greed || full || room.left < 240)) { this.leaving = true; this.box = null; }
     if (this.leaving) { const e = room.extracts.map(p => ({ p, d: Math.hypot(p.x - f.pos.x, p.z - f.pos.z) })).sort((a, b) => a.d - b.d)[0]; if (e.d > 1.5) this.go(e.p); else this.path = []; return; }
     if (this.box && !this.done.has(this.box.info.id) && this.path.length) return; // 战斗会打断路径，这时重新选目标
     if (full) { const p = this.path.length ? null : room.world.nav.randomNear(f.pos.x, f.pos.z, 8, 26); if (p) this.go(p); return; } // 包满但撤离未开：四处游走
@@ -43,7 +43,7 @@ export class Brain {
       const d = Math.hypot(b.center.x - f.pos.x, b.center.z - f.pos.z), core = Math.hypot(b.center.x, b.center.z) < 16 && this.diff < 2 ? 40 : 0, s = d - b.info.tier * 9 + core + Math.random() * 6;
       if (s < bs) { bs = s; best = b; }
     }
-    this.box = best; this.boxT = 0; if (best) { const p = room.world.approach({ x: best.center.x, y: best.info.p[1], z: best.center.z }); if (p) this.go(p); else { this.done.add(best.info.id); this.box = null; this.planT = 0; } } else if (!this.path.length) { const p = room.world.nav.randomNear(0, 0, 18, 45); if (p) this.go(p); }
+    this.box = best; this.boxT = 0; if (best) { const p = room.world.approach({ x: best.center.x, y: best.info.p[1], z: best.center.z }); if (p) this.go(p); else { this.done.add(best.info.id); this.box = null; this.planT = 0; } } else if (!this.path.length) { const p = room.world.nav.randomNear(f.pos.x, f.pos.z, 15, 60); if (p) this.go(p); }
   }
   private loot(dt: number): boolean {
     const b = this.box, me = this.me; if (!b) return false;

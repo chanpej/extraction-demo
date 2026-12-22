@@ -6,33 +6,39 @@ import type { Mode } from '../sim/config';
 import type { Op, S2C } from '../sim/protocol';
 import { World } from '../sim/world';
 import { initAudio, listen, setHeat, setVolume, sfx } from './audio';
+import { loadAssets, type Assets } from './assets';
 import { Conn } from './conn';
+import { ambientAt } from './gi';
 import { Fx } from './fx';
 import { $, Hud, setIcons, show, text } from './hud';
 import { Match, type Kit } from './match';
 import { Menu, type Tab } from './menu';
-import { Figure, gunIcons } from './models';
+import { setPistol } from './guns';
+import { setDetail } from './kit';
+import { gunIcons, makeAgent, type Body } from './models';
+import { setSoldier } from './soldier';
 import { Post, type Quality } from './post';
 import { Stage } from './scene';
 import { saveSettings, settings, type Settings } from './settings';
 import { ViewModel } from './viewmodel';
 
+/** 集成显卡：从较低的画质起步，并减少贴图过滤 */
+function weakGpu() { const gl = document.createElement('canvas').getContext('webgl2'), e = gl?.getExtension('WEBGL_debug_renderer_info'), n = gl && e ? String(gl.getParameter(e.UNMASKED_RENDERER_WEBGL)) : ''; gl?.getExtension('WEBGL_lose_context')?.loseContext(); return /Intel(?!.*Arc)|Radeon\(TM\) Graphics|Vega|Mali|Adreno|SwiftShader|Basic Render/i.test(n); }
+
 class App {
   private renderer: THREE.WebGLRenderer; private camera = new THREE.PerspectiveCamera(55, 1, 0.05, 460); private stage: Stage; private fx: Fx; private view: ViewModel; private hud = new Hud(); private post: Post; private conn: Conn; private menu = new Menu(); private kit: Kit;
-  match: Match | null = null; private hero: Figure | null = null; private heroId = ''; private heroSpin = 0; private t = 0; private dprK = 1; private slow = 0; private frames = 0; private fpsT = 0; private watching = false; private joinCode: string | null; private toastT = 0;
+  match: Match | null = null; private hero: Body | null = null; private heroId = ''; private heroSpin = 0; private t = 0; private dprK = 1; private slow = 0; private frames = 0; private fpsT = 0; private watching = false; private joinCode: string | null; private toastT = 0;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, assets: Assets) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }); this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap; this.renderer.shadowMap.autoUpdate = false; this.renderer.autoClear = false; this.camera.rotation.order = 'YXZ';
-    this.stage = new Stage(new World(), this.renderer); this.fx = new Fx(this.stage.scene, this.stage.dot); this.view = new ViewModel(this.stage.scene.environment, this.stage.dot); this.post = new Post(this.renderer); this.renderer.shadowMap.needsUpdate = true; setIcons(gunIcons(Object.values(ITEMS).filter(i => i.weapon).map(i => i.id)));
-    this.joinCode = new URLSearchParams(location.search).get('room'); this.autoQ = this.baseQ = this.guess(); this.applyQuality(); addEventListener('resize', () => this.resize()); this.events(); setVolume(settings.fx, settings.music);
+    setDetail(assets); setSoldier(assets); setPistol(assets); this.stage = new Stage(new World(), this.renderer, assets); this.fx = new Fx(this.stage.scene, this.stage.dot); this.view = new ViewModel(this.stage.scene.environment, this.stage.dot); this.post = new Post(this.renderer); this.renderer.shadowMap.needsUpdate = true; setIcons(gunIcons(Object.values(ITEMS).filter(i => i.weapon).map(i => i.id)));
+    this.joinCode = new URLSearchParams(location.search).get('room'); if (weakGpu()) { this.autoQ = this.baseQ = 'medium'; this.dprK = this.baseK = Math.min(1, Math.sqrt(1.15e6 / (innerWidth * innerHeight * Math.min(devicePixelRatio, 1) ** 2))); } this.applyQuality(); addEventListener('resize', () => this.resize()); this.events(); setVolume(settings.fx, settings.music);
     this.conn = new Conn(m => this.receive(m), (on, msg) => { text('net', msg); show('net', !on); if (!on && this.match) { this.match.dispose(); this.match = null; this.toMenu(); } }); this.kit = { stage: this.stage, fx: this.fx, view: this.view, hud: this.hud, camera: this.camera, canvas, conn: this.conn };
   }
 
   // ---------- 画质 ----------
   private applyQuality() { this.post.quality = settings.quality === 'auto' ? this.autoQ : settings.quality; this.resize(); }
-  private autoQ: Quality = 'high'; private baseQ: Quality = 'high';
-  /** 集成显卡直接从中画质起步，省掉开局的卡顿 */
-  private guess(): Quality { const gl = this.renderer.getContext(), e = gl.getExtension('WEBGL_debug_renderer_info'), n = e ? String(gl.getParameter(e.UNMASKED_RENDERER_WEBGL)) : ''; return /Intel(?!.*Arc)|Radeon\(TM\) Graphics|Vega|Mali|Adreno|SwiftShader|Basic Render/i.test(n) ? 'medium' : 'high'; }
+  private autoQ: Quality = 'high'; private baseQ: Quality = 'high'; private baseK = 1;
   private resize() { const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight), d = Math.min(devicePixelRatio, this.post.quality === 'high' ? 1.5 : 1) * (settings.quality === 'auto' ? this.dprK : 1); this.renderer.setPixelRatio(d); this.renderer.setSize(w, h, false); this.post.resize(w * d, h * d); for (const c of [this.camera, this.view.camera]) { c.aspect = w / h; c.updateProjectionMatrix(); } }
   /** 自动画质：持续掉帧时降一档；若帧率没有改善，说明瓶颈不在这里（例如浏览器限帧），就恢复原档并停止调整 */
   private avg = 0.016; private trial: { q: Quality; k: number; before: number; t: number } | null = null; private pinned = false;
@@ -82,25 +88,26 @@ class App {
     addEventListener('click', e => { initAudio(); const b = find(e); if (!b || (b as HTMLButtonElement).disabled) return; sfx.click(); this.act(b.dataset.act!, b.dataset, false); });
     addEventListener('contextmenu', e => { e.preventDefault(); const b = find(e); if (b && !(b as HTMLButtonElement).disabled && ['stash', 'bagItem'].includes(b.dataset.act!)) this.act(b.dataset.act!, b.dataset, true); });
     addEventListener('submit', e => { e.preventDefault(); const v = $<HTMLInputElement>('joinCode').value.trim(); if (v) this.conn.send({ t: 'join', code: v }); });
-    addEventListener('input', e => { const t = e.target as HTMLInputElement, k = t.dataset?.set as keyof Settings | undefined; if (!k) return; const v = t.type === 'checkbox' ? t.checked : t.type === 'range' ? Number(t.value) : t.value; Object.assign(settings, { [k]: v }); saveSettings(); const o = t.parentElement!.querySelector('output'); if (o) o.textContent = k === 'fov' ? `${v}°` : k === 'fx' || k === 'music' ? `${Math.round(Number(v) * 100)}%` : Number(v).toFixed(2); if (k === 'quality') { this.autoQ = this.baseQ; this.dprK = 1; this.pinned = false; this.trial = null; this.applyQuality(); } setVolume(settings.fx, settings.music); });
+    addEventListener('input', e => { const t = e.target as HTMLInputElement, k = t.dataset?.set as keyof Settings | undefined; if (!k) return; const v = t.type === 'checkbox' ? t.checked : t.type === 'range' ? Number(t.value) : t.value; Object.assign(settings, { [k]: v }); saveSettings(); const o = t.parentElement!.querySelector('output'); if (o) o.textContent = k === 'fov' ? `${v}°` : k === 'fx' || k === 'music' ? `${Math.round(Number(v) * 100)}%` : Number(v).toFixed(2); if (k === 'quality') { this.autoQ = this.baseQ; this.dprK = this.baseK; this.pinned = false; this.trial = null; this.applyQuality(); } setVolume(settings.fx, settings.music); });
     addEventListener('keydown', e => { if (this.watching && e.code === 'Escape') { this.watching = false; show('result', true); } });
     $('view').addEventListener('mousemove', e => { if (!this.match && e.buttons & 1) this.heroSpin += e.movementX * 0.012; });
   }
 
   // ---------- 基地场景 ----------
-  private setHero() { const p = this.menu.p; if (!p) return; if (this.heroId !== p.agent) { if (this.hero) { this.stage.scene.remove(this.hero.root); this.hero.dispose(); } this.hero = new Figure({ agent: p.agent }); this.hero.root.position.set(0, 0, 28); this.stage.scene.add(this.hero.root); this.heroId = p.agent; } this.hero!.setGun(p.load.w[0] ?? FREE_KIT[0]); }
+  private setHero() { const p = this.menu.p; if (!p) return; if (this.heroId !== p.agent) { if (this.hero) { this.stage.scene.remove(this.hero.root); this.hero.dispose(); } this.hero = makeAgent(p.agent); this.hero.root.position.set(0, 0, 28); this.stage.scene.add(this.hero.root); this.heroId = p.agent; } this.hero!.setGun(p.load.w[0] ?? FREE_KIT[0]); }
   frame(dt: number) {
     const m = this.match, vis = Math.min(dt, 0.05); this.t += vis; if (this.toastT > 0 && (this.toastT -= dt) <= 0) $('toast').classList.remove('on'); if (this.hero) this.hero.root.visible = !m;
     if (m) { m.frame(dt); this.post.hurt = this.hud.hurtK; this.post.zoom = m.scoped ? 1 : 0; } else {
       const p = new THREE.Vector3(0, 0, 28), a = 0.12 + Math.sin(this.t * 0.16) * 0.05; this.camera.position.set(p.x + Math.sin(a) * 4.3, 1.25 + Math.sin(this.t * 0.4) * 0.03, p.z + Math.cos(a) * 4.3); this.camera.lookAt(p.x - 0.42, 1.3, p.z); if (this.camera.fov !== 42) { this.camera.fov = 42; this.camera.updateProjectionMatrix(); } this.camera.updateMatrixWorld(); this.hero?.update(vis, { vx: 0, vz: 0, yaw: a + 0.35 + this.heroSpin, pitch: -0.12, air: false }); this.stage.update(vis, this.camera.position); this.fx.update(vis, innerHeight); this.post.hurt = this.post.zoom = 0; listen(0, 0, 0);
     }
+    const g = ambientAt(this.camera.position), want = THREE.MathUtils.clamp(1.75 / (0.42 + g.e * 0.75 + g.sky * 0.9), 0.85, 3.5); this.post.exposure += (want - this.post.exposure) * (1 - Math.exp(-1.8 * dt)); this.post.time = this.t; // 自动曝光：进屋变亮、出门变暗
     this.post.render(() => { this.renderer.render(this.stage.scene, this.camera); if (m && $('hud').classList.contains('hidden') === false) { this.renderer.clearDepth(); this.renderer.render(this.view.scene, this.view.camera); } }); this.adapt(dt);
     this.frames++; if ((this.fpsT += dt) > 0.5) { show('fps', settings.fps); text('fps', `${Math.round(this.frames / this.fpsT)} FPS · ${this.post.quality}${this.dprK < 1 ? ` ${Math.round(this.dprK * 100)}%` : ''}`); this.frames = this.fpsT = 0; }
   }
 }
 
 async function boot() {
-  await RAPIER.init(); const app = new App($<HTMLCanvasElement>('view')); if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__app = app; // 仅开发模式，用于调试
+  const [assets] = await Promise.all([loadAssets(k => text('loadMsg', `正在载入素材 ${Math.round(k * 100)}%`), weakGpu() ? 2 : 8), RAPIER.init()]); text('loadMsg', '正在布置战区…'); await new Promise(r => setTimeout(r, 30)); const app = new App($<HTMLCanvasElement>('view'), assets); if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__app = app; // 仅开发模式，用于调试
   let last = performance.now(); const loop = (now: number) => { const dt = Math.max(0, (now - last) / 1000); last = now; app.frame(dt); requestAnimationFrame(loop); }; requestAnimationFrame(loop);
 }
 boot().catch(e => { console.error(e); const l = document.getElementById('loadMsg'); if (l) l.textContent = `启动失败：${e instanceof Error ? e.message : e}`; });

@@ -7,11 +7,13 @@
     "dev": "vite",
     "dev:lan": "vite --host",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run --maxWorkers 6",
     "build": "tsc --noEmit && vite build && vite build --ssr server/main.ts --outDir dist-server",
     "start": "node dist-server/main.js",
     "start:lan": "node dist-server/main.js --host",
-    "sim": "vite build --ssr scripts/sim.ts --outDir .sim --logLevel error && node .sim/sim.js"
+    "sim": "vite build --ssr scripts/sim.ts --outDir .sim --logLevel error && node .sim/sim.js",
+    "assets": "node scripts/fetch-assets.mjs && node scripts/build-assets.mjs",
+    "bake": "vite build --ssr scripts/bake-gi.ts --outDir .sim --logLevel error && node .sim/bake-gi.js"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
@@ -19,9 +21,14 @@
     "ws": "^8.23.4"
   },
   "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
     "@types/node": "^26.6.12",
     "@types/three": "^0.188.0",
     "@types/ws": "^8.18.2",
+    "meshoptimizer": "^1.3.0",
+    "sharp": "^0.35.6",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",
     "vitest": "^5.1.2"

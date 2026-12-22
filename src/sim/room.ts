@@ -36,7 +36,7 @@ export class Agent {
 
 export class Room {
   readonly world = new World(); readonly members: Member[] = []; agents: Agent[] = []; mechs: Mech[] = []; boxes: Box[] = [];
-  phase: 'lobby' | 'count' | 'play' = 'lobby'; opts: RoomOpts = { mode: 'ffa', bots: 5, diff: 1 }; auto = 0; paused = false;
+  phase: 'lobby' | 'count' | 'play' = 'lobby'; opts: RoomOpts = { mode: 'ffa', bots: 9, diff: 1 }; auto = 0; paused = false;
   time = 0; left = 0; threat = 0; extracts: { x: number; z: number }[] = [];
   private walls: Wall[] = []; private zones: Zone[] = []; private nades: Nade[] = []; private bolts: Bolt[] = []; private uid = 100; private names: string[] = []; private fresh = 0; private freshLeft = 0; private wait = 0; private opened = false; private ticks = 0; private last: Score[] = []; private drops: { at: number; eta: number; x: number; z: number }[] = []; private sight = new Map<number, number>();
   constructor(readonly code: string, readonly kind: 'solo' | 'quick' | 'private', private onSave: (m: Member) => void = () => {}) {}
@@ -62,9 +62,9 @@ export class Room {
     if (this.phase !== 'lobby' || !this.members.length) return;
     this.phase = 'count'; this.wait = this.kind === 'solo' ? 1.5 : MATCH.countdown; this.left = MATCH.time; this.threat = 0; this.opened = false; this.paused = false; this.auto = 0; this.boxes = []; this.mechs = []; this.walls = []; this.zones = []; this.nades = []; this.bolts = []; this.sight.clear(); this.last = [];
     const w = this.world; for (const l of w.loot) this.addBox(TIER[l.tier], l.tier, new V(l.x, l.y, l.z), rollLoot(l.tier), 0, l.ry);
-    const e = w.extracts; this.extracts = (Math.random() < 0.5 ? [0, 3] : [1, 2]).map(i => ({ ...e[i] }));
+    const e = w.extracts; this.extracts = (Math.random() < 0.5 ? [0, 1, 2] : [3, 4, 5]).map(i => ({ ...e[i] }));
     this.drops = MATCH.drops.map((at, i) => { const s = w.dropSites[(i + Math.floor(Math.random() * w.dropSites.length)) % w.dropSites.length]; return { at, eta: 0, x: s.x, z: s.z }; });
-    const total = Math.min(MATCH.maxAgents, this.members.length + this.opts.bots), k = Math.floor(Math.random() * w.spawns.length), step = total <= 4 ? 2 : 1, names = [...BOT_NAMES].sort(() => Math.random() - 0.5), team = (i: number, bot: boolean) => (this.opts.mode === 'duo' ? 1 + Math.floor(i / 2) : this.opts.mode === 'coop' && !bot ? 1 : 10 + i);
+    const total = Math.min(MATCH.maxAgents, this.members.length + this.opts.bots), k = Math.floor(Math.random() * w.spawns.length), step = total <= 6 ? 2 : 1, names = [...BOT_NAMES].sort(() => Math.random() - 0.5), team = (i: number, bot: boolean) => (this.opts.mode === 'duo' ? 1 + Math.floor(i / 2) : this.opts.mode === 'coop' && !bot ? 1 : 10 + i);
     // 队友出生在一起，其余人沿地图边缘均匀分布
     const spot = new Map<number, number>(), order = w.spawns.map((_, i) => i).sort((a, b) => Math.atan2(w.spawns[a].x, w.spawns[a].z) - Math.atan2(w.spawns[b].x, w.spawns[b].z)); let used = 0;
     const place = (t: number) => { let s = spot.get(t); if (s === undefined) { s = used++; spot.set(t, s); } const p = w.spawns[order[(k + s * step) % order.length]]; return w.nav.randomNear(p.x, p.z, 0, 2.5) ?? p; };
@@ -86,7 +86,7 @@ export class Room {
   }
   /** 有 AI 特工出局后，从远离所有人的地图边缘补充新的 */
   private reinforce() {
-    if (this.freshLeft <= 0 || this.left < 130 || this.living.filter(a => a.brain).length >= this.opts.bots || (this.fresh += STEP) < 22) return; this.fresh = 0;
+    if (this.freshLeft <= 0 || this.left < 200 || this.living.filter(a => a.brain).length >= this.opts.bots || (this.fresh += STEP) < 22) return; this.fresh = 0;
     const p = this.world.spawns.map(s => ({ s, d: Math.min(...this.living.map(a => Math.hypot(a.f.pos.x - s.x, a.f.pos.z - s.z))) })).sort((x, y) => y.d - x.d)[0]; if (p.d < 28) return;
     this.freshLeft--; const a = this.addBot(1000 + this.uid, p.s); this.field({ t: 'agentAdd', a: { id: a.id, name: a.name, agent: a.f.agent, team: a.team, bot: true } }); this.field({ t: 'note', m: `${a.name} 进入了战区`, c: '#cfe3f2' });
   }
@@ -299,9 +299,9 @@ export class Room {
     }
     if (a.open && !this.reach(a, a.open)) { a.open = null; a.send({ t: 'shut' }); }
     const i = this.extractOpen ? this.extracts.findIndex(e => Math.hypot(e.x - p.x, e.z - p.z) < MATCH.extractRadius) : -1; if (i < 0) { a.extractT = Math.max(0, a.extractT - STEP * 2); return; }
-    if (this.time - a.warned > 25000) { a.warned = this.time; for (const x of this.agents) if (x !== a) x.send({ t: 'note', m: x.team === a.team ? `${a.name} 正在撤离点 ${'AB'[i]} 撤离` : `有人正在撤离点 ${'AB'[i]} 撤离！`, c: '#ff8a7a' }); if (a.member) this.ambush(this.extracts[i], a); }
+    if (this.time - a.warned > 25000) { a.warned = this.time; for (const x of this.agents) if (x !== a) x.send({ t: 'note', m: x.team === a.team ? `${a.name} 正在撤离点 ${'ABC'[i]} 撤离` : `有人正在撤离点 ${'ABC'[i]} 撤离！`, c: '#ff8a7a' }); if (a.member) this.ambush(this.extracts[i], a); }
     if ((a.extractT += STEP) < MATCH.extractHold * m.extract) return;
-    this.settle(a, true, `从撤离点 ${'AB'[i]} 安全撤离`); for (const x of this.agents) if (x !== a) x.send({ t: 'gone', id: a.id, how: 'out', p: v3(p), a: '', b: a.name, g: '', you: 0 });
+    this.settle(a, true, `从撤离点 ${'ABC'[i]} 安全撤离`); for (const x of this.agents) if (x !== a) x.send({ t: 'gone', id: a.id, how: 'out', p: v3(p), a: '', b: a.name, g: '', you: 0 });
   }
 
   // ---------- 机兵、弹道、场地效果 ----------

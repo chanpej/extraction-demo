@@ -12,11 +12,11 @@ const how2: Record<string, number> = {};
 const games = Number(process.argv[2]) || 10, diff = Number(process.argv[3]) || 1, out: Record<string, number[]> = {}, kills: Record<string, number> = {}, agents: Record<string, number[]> = {}, augs: Record<string, number[]> = {}, how: Record<string, number> = {};
 const push = (k: string, v: number) => (out[k] ??= []).push(v); let worst = 0, total = 0, n = 0, bytes = 0;
 for (let g = 0; g < games; g++) {
-  const room = new Sim('SIM', 'private'); room.opts = { mode: 'ffa', bots: 5, diff };
+  const room = new Sim('SIM', 'private'); room.opts = { mode: 'ffa', bots: 9, diff };
   const m: Member = { key: 'a', profile: newProfile(), online: true, offT: 0, agent: null, score: null, send: (x: S2C) => { bytes += JSON.stringify(x).length; if (x.t === 'over') how[x.reason.replace(/被 .* 击倒/, '被玩家击倒')] = (how[x.reason.replace(/被 .* 击倒/, '被玩家击倒')] ?? 0) + 1; if (x.t === 'gone' && x.how === 'dead') { const k = x.g ? gun(x.g).name : x.a ? '其他' : '机兵/超时'; kills[k] = (kills[k] ?? 0) + 1; } } };
   let ledger: typeof room.agents = []; room.join(m); room.start(); const me = m.agent!; me.brain = new Brain(room, me, diff); (room as unknown as { autoPick(a: unknown): void }).autoPick(me); let alive8 = 0;
-  while ((room.phase as string) !== 'lobby' && room.living.length) { const t = performance.now(); ledger = room.agents.length ? room.agents : ledger; room.tick(); const d = performance.now() - t; worst = Math.max(worst, d); total += d; n++; if (MATCH.time - room.left > 120 && !alive8) alive8 = room.living.length; if (n % 3600 === 0) push('平均在场', room.living.length); if (!me.alive && (room.phase as string) === 'lobby') break; }
-  push('时长秒', MATCH.time - room.left); push('2分钟存活', alive8); push('空投开启', 0);
+  while ((room.phase as string) !== 'lobby' && room.living.length) { const t = performance.now(); ledger = room.agents.length ? room.agents : ledger; room.tick(); const d = performance.now() - t; worst = Math.max(worst, d); total += d; n++; if (MATCH.time - room.left > 240 && !alive8) alive8 = room.living.length; if (n % 3600 === 0) push('平均在场', room.living.length); if (!me.alive && (room.phase as string) === 'lobby') break; }
+  push('时长秒', MATCH.time - room.left); push('4分钟存活', alive8); push('空投开启', 0);
   const ended = ledger; for (const a of ended) { if (a.state === 'dead') how2[a.killer ? '玩家' : '机兵/超时'] = (how2[a.killer ? '玩家' : '机兵/超时'] ?? 0) + 1; const w = a.state === 'out' ? 1 : 0; push('撤离率', w); push('带出价值', w ? a.value : 0); push('特工击杀', a.kills); push('机兵击杀', a.mechs); push('等级', a.level); (agents[a.f.agent] ??= []).push(a.kills); for (const x of a.augs) (augs[x] ??= []).push(a.kills); }
   room.dispose();
 }

@@ -1,8 +1,8 @@
 export const PLAYER = {
-  shieldDelay: 4.5, shieldRegen: 28, jump: 7, gravity: 19, dashSpeed: 30, dashTime: 0.17, dashCd: 5, adsSpeed: 0.62,
+  shieldDelay: 4.5, shieldRegen: 28, jump: 7, gravity: 19, dashSpeed: 30, dashTime: 0.17, dashCd: 5, adsSpeed: 0.62, runMul: 1.32, runDelay: 1.1,
   bag: 16, medHeal: 80, medTime: 1.6, cellTime: 1.6, cellArmor: 40, nadeDamage: 110, nadeRadius: 5.5, ultCharge: 1000, ultPassive: 1 / 260,
 };
-export const MATCH = { time: 8 * 60, countdown: 3, extractOpen: 150, searchTime: 0.65, extractHold: 10, extractRadius: 4, interp: 100, rewind: 400, maxHumans: 6, maxAgents: 8, reconnect: 45, threatStep: 80, threatMax: 5, mechCap: 24, drops: [70, 190, 310] };
+export const MATCH = { time: 15 * 60, countdown: 3, extractOpen: 270, searchTime: 0.65, extractHold: 10, extractRadius: 4, interp: 100, rewind: 400, maxHumans: 6, maxAgents: 12, reconnect: 60, threatStep: 140, threatMax: 5, mechCap: 60, drops: [120, 320, 540] };
 
 // ---------- 特工 ----------
 export interface AgentDef { name: string; role: string; color: number; hp: number; shield: number; speed: number; dash: number; skill: string; skillDesc: string; skillCd: number; ult: string; ultDesc: string; ultTime: number; icon: string; ultIcon: string }

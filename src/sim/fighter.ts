@@ -26,7 +26,7 @@ export class Fighter {
   readonly pos = new THREE.Vector3(); readonly vel = new THREE.Vector3(); yaw = 0; pitch = 0; grounded = false;
   slots: [string, string] = [...FREE_KIT]; ammo = [{ mag: 0, reserve: 0 }, { mag: 0, reserve: 0 }]; wi = 0;
   reloadT = 0; fireCd = 0; bloom = 0; ads = 0;
-  dashT = 0; dashes = 0; dashCd = 0; airJumps = 0; skill = 0; skillCd = 0; ult = 0; ultT = 0; galeT = 0; cloakT = 0; slowT = 0; shots = 0; padCd = 0;
+  dashT = 0; dashes = 0; dashCd = 0; airJumps = 0; skill = 0; skillCd = 0; ult = 0; ultT = 0; galeT = 0; cloakT = 0; slowT = 0; shots = 0; padCd = 0; runT = 0;
   mods: Mods;
   private dir = new THREE.Vector3(); private body: RAPIER.RigidBody; private col: RAPIER.Collider; private kcc: RAPIER.KinematicCharacterController;
 
@@ -41,7 +41,7 @@ export class Fighter {
   reset(x: number, z: number, slots: [string, string], mods: Mods, ultStart = 0) {
     this.mods = mods; this.slots = [...slots]; this.vel.set(0, 0, 0); this.pitch = 0; this.yaw = Math.atan2(x, z); this.grounded = false;
     this.ammo = slots.map((_, i) => ({ mag: this.magOf(i), reserve: this.reserveOf(i) }));
-    this.wi = this.reloadT = this.fireCd = this.bloom = this.ads = this.dashT = this.dashCd = this.airJumps = this.skillCd = this.ultT = this.galeT = this.cloakT = this.slowT = this.shots = this.padCd = 0;
+    this.wi = this.reloadT = this.fireCd = this.bloom = this.ads = this.dashT = this.dashCd = this.airJumps = this.skillCd = this.ultT = this.galeT = this.cloakT = this.slowT = this.shots = this.padCd = this.runT = 0;
     this.dashes = mods.dashMax; this.skill = mods.skillMax; this.ult = ultStart; this.teleport(x, 0.05, z);
   }
   teleport(x: number, y: number, z: number) { this.pos.set(x, y, z); this.body.setTranslation({ x, y: y + CENTER, z }, true); this.world.physics.propagateModifiedBodyPositionsToColliders(); }
@@ -55,6 +55,7 @@ export class Fighter {
   forward(out = new THREE.Vector3()) { const c = Math.cos(this.pitch); return out.set(-Math.sin(this.yaw) * c, Math.sin(this.pitch), -Math.cos(this.yaw) * c); }
   private wish(mx: number, mz: number) { const s = Math.sin(this.yaw), c = Math.cos(this.yaw), v = new THREE.Vector3(mx * c - mz * s, 0, -mx * s - mz * c); return v.lengthSq() > 1 ? v.normalize() : v; }
 
+  get running() { return this.runT >= PLAYER.runDelay; }
   get overload() { return this.agent === 'gale' && this.ultT > 0; }
   get hunting() { return this.agent === 'shade' && this.ultT > 0; }
   spread() { const d = this.gun(); return THREE.MathUtils.lerp(d.spread, d.adsSpread, this.ads) + this.bloom + (this.mods.twin ? 0.012 : 0) + (this.grounded || this.mods.aerial ? 0 : 0.012); }
@@ -75,7 +76,9 @@ export class Fighter {
     }
     const d = this.gun(), a = this.ammo[this.wi], aim = on(BTN.aim) && this.reloadT <= 0; this.ads += (+aim - this.ads) * (1 - Math.exp(-16 * STEP));
     if (this.dashT > 0) { this.dashT -= STEP; this.vel.copy(this.dir).multiplyScalar(PLAYER.dashSpeed); if (this.dashT <= 0) { this.dashT = 0; this.vel.multiplyScalar(0.3); } } else {
-      const sp = m.speed * (aim ? PLAYER.adsSpeed : 1) * (this.slowT > 0 ? 0.65 : 1) * (this.cloakT > 0 && this.agent === 'shade' ? 1.25 : 1) * (this.hunting ? 1.25 : 1), moving = c.x !== 0 || c.z !== 0;
+      // 向前跑一小段后进入疾跑；开火、开镜、换弹会打断
+      this.runT = c.z > 0.5 && !aim && this.fireCd <= 0 && this.reloadT <= 0 ? Math.min(PLAYER.runDelay, this.runT + STEP) : 0;
+      const sp = m.speed * (this.running ? PLAYER.runMul : 1) * (aim ? PLAYER.adsSpeed : 1) * (this.slowT > 0 ? 0.65 : 1) * (this.cloakT > 0 && this.agent === 'shade' ? 1.25 : 1) * (this.hunting ? 1.25 : 1), moving = c.x !== 0 || c.z !== 0;
       const w = this.wish(c.x, c.z).multiplyScalar(sp), k = 1 - Math.exp(-(this.grounded ? 14 : moving ? 3.5 : 0.15) * STEP); this.vel.x += (w.x - this.vel.x) * k; this.vel.z += (w.z - this.vel.z) * k; this.vel.y -= PLAYER.gravity * STEP;
     }
     const want = { x: this.vel.x * STEP, y: this.vel.y * STEP, z: this.vel.z * STEP }, fall = this.vel.y, was = this.grounded;
@@ -104,12 +107,12 @@ export class Fighter {
 
   snap(): FighterState {
     return { p: this.pos.toArray(), v: this.vel.toArray(), am: this.ammo.flatMap(a => [a.mag, a.reserve]), sl: [...this.slots],
-      n: [+this.grounded, this.wi, this.reloadT, this.fireCd, this.bloom, this.ads, this.dashT, this.dashes, this.dashCd, this.airJumps, this.skill, this.skillCd, this.ult, this.ultT, this.galeT, this.cloakT, this.slowT, this.shots, this.padCd, this.dir.x, this.dir.z] };
+      n: [+this.grounded, this.wi, this.reloadT, this.fireCd, this.bloom, this.ads, this.dashT, this.dashes, this.dashCd, this.airJumps, this.skill, this.skillCd, this.ult, this.ultT, this.galeT, this.cloakT, this.slowT, this.shots, this.padCd, this.dir.x, this.dir.z, this.runT] };
   }
   restore(s: FighterState) {
     this.vel.fromArray(s.v); this.slots = [...s.sl]; this.ammo = [{ mag: s.am[0], reserve: s.am[1] }, { mag: s.am[2], reserve: s.am[3] }];
     let g = 0, x = 0, z = 0;
-    [g, this.wi, this.reloadT, this.fireCd, this.bloom, this.ads, this.dashT, this.dashes, this.dashCd, this.airJumps, this.skill, this.skillCd, this.ult, this.ultT, this.galeT, this.cloakT, this.slowT, this.shots, this.padCd, x, z] = s.n;
+    [g, this.wi, this.reloadT, this.fireCd, this.bloom, this.ads, this.dashT, this.dashes, this.dashCd, this.airJumps, this.skill, this.skillCd, this.ult, this.ultT, this.galeT, this.cloakT, this.slowT, this.shots, this.padCd, x, z, this.runT] = s.n;
     this.grounded = !!g; this.dir.set(x, 0, z); this.teleport(s.p[0], s.p[1], s.p[2]);
   }
 }
