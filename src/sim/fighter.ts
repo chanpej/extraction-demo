@@ -1,6 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
-import { HEROES, PLAYER, SPELL, STEALTH, SWINGS, type HeroId } from './config';
+import { HEROES, PARRY, PLAYER, SPELL, STEALTH, SWINGS, type HeroId } from './config';
 import { buildMods, type Mods } from './build';
 import type { World } from './world';
 
@@ -14,14 +14,14 @@ export interface FighterState { p: number[]; v: number[]; g: number; n: number[]
 export interface StepResult { swing: number; strike: number; cast: number; volley: boolean; punch: number; beam: boolean; shift: boolean; skill: boolean; ult: boolean; jumped: boolean; pad: boolean; reloading: boolean; guard: boolean; landed: number; blink: THREE.Vector3 | null }
 /** 位移动作种类 */
 export const MOVE = { none: 0, slide: 1, hook: 2, punch: 3 };
-const KEYS = ['mag', 'reloadT', 'atkCd', 'combo', 'comboT', 'swingT', 'swingK', 'altT', 'altCd', 'queue', 'queueT', 'shift', 'shiftCd', 'skill', 'skillCd', 'ult', 'ultT', 'moveT', 'moveK', 'mx', 'my', 'mz', 'airJ', 'cloakT', 'slowT', 'rootT', 'stunT', 'rageT', 'padCd', 'runT', 'jetT'] as const;
+const KEYS = ['mag', 'reloadT', 'atkCd', 'combo', 'comboT', 'swingT', 'swingK', 'altT', 'altCd', 'queue', 'queueT', 'shift', 'shiftCd', 'skill', 'skillCd', 'ult', 'ultT', 'moveT', 'moveK', 'mx', 'my', 'mz', 'airJ', 'cloakT', 'slowT', 'rootT', 'stunT', 'rageT', 'padCd', 'runT', 'jetT', 'parryT', 'guardCd'] as const;
 type Nums = Record<(typeof KEYS)[number], number>;
 export const ULT_KEY = KEYS.indexOf('ult'), ULTT_KEY = KEYS.indexOf('ultT');
 
 /** 移动、攻击和技能计时的确定性模拟：客户端用来预测，服务器用来裁定，两边必须跑同一份代码 */
 export class Fighter implements Nums {
   readonly pos = new THREE.Vector3(); readonly vel = new THREE.Vector3(); yaw = 0; pitch = 0; grounded = false; mods: Mods;
-  mag = 0; reloadT = 0; atkCd = 0; combo = 0; comboT = 0; swingT = 0; swingK = 0; altT = 0; altCd = 0; queue = 0; queueT = 0; shift = 0; shiftCd = 0; skill = 0; skillCd = 0; ult = 0; ultT = 0; moveT = 0; moveK = 0; mx = 0; my = 0; mz = 0; airJ = 0; cloakT = 0; slowT = 0; rootT = 0; stunT = 0; rageT = 0; padCd = 0; runT = 0; jetT = 0;
+  mag = 0; reloadT = 0; atkCd = 0; combo = 0; comboT = 0; swingT = 0; swingK = 0; altT = 0; altCd = 0; queue = 0; queueT = 0; shift = 0; shiftCd = 0; skill = 0; skillCd = 0; ult = 0; ultT = 0; moveT = 0; moveK = 0; mx = 0; my = 0; mz = 0; airJ = 0; cloakT = 0; slowT = 0; rootT = 0; stunT = 0; rageT = 0; padCd = 0; runT = 0; jetT = 0; parryT = 0; guardCd = 0;
   private body: RAPIER.RigidBody; private col: RAPIER.Collider; private kcc: RAPIER.KinematicCharacterController;
   constructor(private world: World, public hero: HeroId) {
     this.mods = buildMods(hero, new Set(), {}, { pack: null, c: [null, null] }); const w = world.physics;
@@ -36,8 +36,8 @@ export class Fighter implements Nums {
   private wish(mx: number, mz: number) { const s = Math.sin(this.yaw), c = Math.cos(this.yaw), v = new THREE.Vector3(mx * c - mz * s, 0, -mx * s - mz * c); return v.lengthSq() > 1 ? v.normalize() : v; }
   get running() { return this.runT >= PLAYER.runDelay; }
   get blocking() { return this.hero === 'warden' && this.altT > 0; }
-  /** 刚举起格挡的一瞬间算弹反 */
-  get parrying() { return this.blocking && this.altT < 0.24; }
+  /** 刚举起格挡的一瞬间算弹反；连续乱按不会一直处于弹反状态 */
+  get parrying() { return this.blocking && this.parryT > 0; }
   get hunting() { return this.hero === 'warden' && this.ultT > 0; }
   /** 攻击间隔倍率 */
   get haste() { return this.mods.atk * (this.rageT > 0 ? 0.69 : 1) * (this.hunting ? 0.85 : 1); }
@@ -47,13 +47,13 @@ export class Fighter implements Nums {
 
   step(c: Cmd): StepResult {
     const m = this.mods, h = HEROES[this.hero], on = (b: number) => (c.b & b) !== 0, out: StepResult = { swing: -1, strike: -1, cast: 0, volley: false, punch: 0, beam: false, shift: false, skill: false, ult: false, jumped: false, pad: false, reloading: false, guard: false, landed: 0, blink: null };
-    this.yaw = c.a; this.pitch = c.p; for (const k of ['atkCd', 'altCd', 'comboT', 'cloakT', 'slowT', 'rootT', 'stunT', 'rageT', 'ultT', 'padCd', 'jetT'] as const) this[k] = Math.max(0, this[k] - STEP);
+    this.yaw = c.a; this.pitch = c.p; for (const k of ['atkCd', 'altCd', 'comboT', 'cloakT', 'slowT', 'rootT', 'stunT', 'rageT', 'ultT', 'padCd', 'jetT', 'parryT', 'guardCd'] as const) this[k] = Math.max(0, this[k] - STEP);
     if (this.shift < m.shiftMax && (this.shiftCd -= STEP) <= 0) { this.shift++; this.shiftCd = this.shift < m.shiftMax ? m.shiftCd : 0; } if (this.skill < m.skillMax && (this.skillCd -= STEP) <= 0) { this.skill++; this.skillCd = this.skill < m.skillMax ? m.skillCd : 0; }
     const free = this.stunT <= 0, mobile = free && this.rootT <= 0; if (this.comboT <= 0) this.combo = 0;
 
     // —— 右键：格挡 / 蓄力拳 / 三重低语 / 光链 ——
     const alt = on(BTN.alt) && free && this.moveK !== MOVE.punch; let busy = false;
-    if (this.hero === 'warden') { if (alt && this.swingT <= 0) { if (this.altT <= 0) out.guard = true; this.altT += STEP; busy = true; } else this.altT = 0; }
+    if (this.hero === 'warden') { if (alt) { this.swingT = 0; if (this.altT <= 0) { out.guard = true; this.parryT = this.guardCd <= 0 ? PARRY.window : 0; this.guardCd = PARRY.cd; } this.altT += STEP; busy = true; } else this.altT = 0; }
     else if (this.hero === 'rivet') { if (alt && this.altCd <= 0 && mobile) { this.altT = Math.min(1, this.altT + STEP); busy = true; } else { if (this.altT > 0.12 && mobile) { const f = this.forward().setY(0).normalize(); this.mx = f.x; this.mz = f.z; this.my = this.altT; this.moveK = MOVE.punch; this.moveT = SPELL.punch.time * (0.45 + this.altT * 0.55); this.altCd = 4.5 * (m.shiftCd / HEROES.rivet.shift.cd); out.punch = this.altT; } this.altT = 0; } }
     else if (this.hero === 'binder') { if (alt && this.altCd <= 0 && this.reloadT <= 0) { this.altT += STEP; busy = true; if (this.altT >= SPELL.whisper.charge) { this.altT = 0; this.altCd = SPELL.whisper.cd; this.queue = 3; this.queueT = 0; out.volley = true; } } else this.altT = 0; }
     else if (alt) { out.beam = true; busy = true; this.altT = Math.min(1, this.altT + STEP * 3); } else this.altT = Math.max(0, this.altT - STEP * 4);

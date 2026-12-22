@@ -14,7 +14,7 @@ const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 export class Monster {
   readonly def: MonsterDef; readonly pos: THREE.Vector3; yaw = Math.random() * 6; hp: number; readonly maxHp: number; state: 'patrol' | 'search' | 'stalk' | 'combat' = 'patrol'; readonly track: { ts: number; p: THREE.Vector3 }[] = [];
   /** 出手前摇剩余时间；大于 0 时客户端播放蓄力动作 */
-  windT = 0; slowT = 0; rootT = 0; stunT = 0; leapT = 0; tiredT = 0; slammed = false; slammedBy: Agent | null = null; target = 0;
+  windT = 0; slowT = 0; rootT = 0; stunT = 0; leapT = 0; tiredT = 0; /** 随难度变化：前摇倍率、允许几只近战同时动手 */ wind = 1; pack = 2; slammed = false; slammedBy: Agent | null = null; target = 0;
   private windK: 'claw' | 'pounce' = 'claw'; private leap = new THREE.Vector3(); private pounceCd = 0; private stalkT = 0; private patience = rnd(5, 11); private cryT = rnd(2, 6); private knock = new THREE.Vector3(); private path: P2[] = []; private last = new THREE.Vector3(); private seeT = 0; private lostT = 0; private repath = 0; private wait = Math.random() * 2; private cd = 0.6; private shots = 0; private gap = 0; private visible = false; private senseT = Math.random() * 0.15; private special = 4;
   constructor(readonly id: number, readonly kind: MonsterId, p: P2, private home: P2, private roam: number, hpMul: number, readonly damageMul: number) { this.def = MONSTERS[kind]; this.hp = this.maxHp = this.def.hp * hpMul; this.pos = new THREE.Vector3(p.x, 0, p.z); }
   get eye() { return new THREE.Vector3(this.pos.x, 1.6 * this.def.scale, this.pos.z); }
@@ -47,7 +47,7 @@ export class Monster {
     if (d <= step) { this.pos.x = t.x; this.pos.z = t.z; this.path.shift(); } else { this.pos.x += (dx / d) * step; this.pos.z += (dz / d) * step; } if (look) this.face(dx, dz, dt);
   }
   private face(dx: number, dz: number, dt: number) { const d = Math.atan2(dx, dz) - this.yaw; this.yaw += Math.atan2(Math.sin(d), Math.cos(d)) * Math.min(1, dt * (this.boss ? 4 : 9)); }
-  private hunt(c: MonsterCtx) { this.state = 'combat'; this.path = []; this.repath = 0; this.cd = Math.max(this.cd, 0.3); c.sound(this, 'notice'); if (this.kind === 'lure') { this.windK = 'pounce'; this.windT = 0.5; } }
+  private hunt(c: MonsterCtx) { this.state = 'combat'; this.path = []; this.repath = 0; this.cd = Math.max(this.cd, 0.3); c.sound(this, 'notice'); if (this.kind === 'lure') { this.windK = 'pounce'; this.windT = 0.5 * this.wind; } }
 
   update(dt: number, c: MonsterCtx) {
     const nav = c.world.nav, def = this.def; this.slowT -= dt; this.rootT -= dt; this.stunT -= dt; this.pounceCd -= dt; const kv = this.knock.length();
@@ -65,7 +65,7 @@ export class Monster {
     const dx = this.last.x - this.pos.x, dz = this.last.z - this.pos.z, dist = Math.hypot(dx, dz);
     if (this.state === 'stalk') {
       if (!q || dist > 40 || this.lostT > 16) { this.state = 'search'; this.repath = 0; return; } if (dist < 30) this.last.copy(q.eye); this.stalkT += dt; if ((this.cryT -= dt) <= 0) { this.cryT = rnd(3.5, 7); c.sound(this, 'stalk'); }
-      const free = c.busy(q.id) < 2, watched = this.visible && (-dx * q.fx - dz * q.fz) / Math.max(dist, 0.1) > 0.8; if (free && (dist < 6 || this.stalkT > this.patience || (q.weak && this.stalkT > 2.5))) { this.patience = rnd(5, 11); this.pounceCd = 0; this.hunt(c); return; }
+      const free = c.busy(q.id) < this.pack, watched = this.visible && (-dx * q.fx - dz * q.fz) / Math.max(dist, 0.1) > 0.8; if (free && (dist < 6 || this.stalkT > this.patience || (q.weak && this.stalkT > 2.5))) { this.patience = rnd(5, 11); this.pounceCd = 0; this.hunt(c); return; }
       if (watched) { if (this.repath <= 0) { this.repath = 1.1; let go: P2 | null = null; const at = new THREE.Vector3(); for (let i = 0; i < 9 && !go; i++) { const p = nav.randomNear(this.pos.x, this.pos.z, 3, 11); if (!p) continue; const d = Math.hypot(p.x - q.eye.x, p.z - q.eye.z); if (d > 8 && d < 24 && !c.world.sees(q.eye, at.set(p.x, 1.3, p.z))) go = p; } this.path = nav.path(this.pos, go ?? { x: this.pos.x - (dx / dist) * 4, z: this.pos.z - (dz / dist) * 4 }); } this.walk(dt, def.speed * 0.95); }
       else { if (this.repath <= 0) { this.repath = 0.5; this.path = free || dist > 9 ? nav.path(this.pos, this.last) : []; } this.walk(dt, def.speed * 0.6); if (!this.path.length) this.face(dx, dz, dt); } return;
     }
@@ -78,9 +78,9 @@ export class Monster {
     if (this.shots > 0) { this.face(dx, dz, dt); if ((this.gap -= dt) <= 0) { this.gap = 0.2; this.shots--; const s = def.scale, from = new THREE.Vector3(this.pos.x + Math.sin(this.yaw) * 0.6 * s, 1.35 * s, this.pos.z + Math.cos(this.yaw) * 0.6 * s), d = this.last.clone().sub(from); d.y -= 0.4; d.normalize(); const e = this.boss ? 0.16 : 0.05; for (const k of ['x', 'y', 'z'] as const) d[k] += (Math.random() - 0.5) * e; c.spit(this, from, d.normalize()); } return; }
     if (!this.visible) { if (this.repath <= 0) { this.repath = 0.8; this.path = nav.path(this.pos, leash ? this.home : this.last); } this.walk(dt, def.speed); if (this.lostT > 6) { this.state = 'search'; this.repath = 0; } return; }
     this.face(dx, dz, dt); if (this.boss && (this.special -= dt) <= 0 && dist < 16) { this.special = 9; c.howl(this); }
-    if (def.pounce && this.pounceCd <= 0 && this.cd <= 0 && dist > 3.2 && dist < 9 && nav.clearLine(this.pos, this.last)) { this.pounceCd = rnd(4.5, 8); this.windK = 'pounce'; this.windT = 0.6; return; }
-    if (this.cd <= 0 && (dist < def.range || (def.burst > 0 && dist < (def.melee ? 24 : def.range)))) { this.windK = 'claw'; this.windT = def.windup; return; }
+    if (def.pounce && this.pounceCd <= 0 && this.cd <= 0 && dist > 3.2 && dist < 9 && nav.clearLine(this.pos, this.last)) { this.pounceCd = rnd(4.5, 8); this.windK = 'pounce'; this.windT = 0.6 * this.wind; return; }
+    if (this.cd <= 0 && (dist < def.range || (def.burst > 0 && dist < (def.melee ? 24 : def.range)))) { this.windK = 'claw'; this.windT = def.windup * this.wind; return; }
     if (this.repath <= 0) { this.repath = def.melee ? 0.35 : rnd(0.9, 1.9); const near = def.melee ? this.last : dist > def.range * 0.8 ? this.last : dist < 7 ? { x: this.pos.x - dx, z: this.pos.z - dz } : nav.randomNear(this.pos.x, this.pos.z, 2, 5); if (near && !leash) this.path = def.melee && dist > 1 && nav.clearLine(this.pos, this.last) ? [{ x: this.last.x, z: this.last.z }] : nav.path(this.pos, near); else if (leash) this.path = nav.path(this.pos, this.home); }
-    if (!def.melee || dist > def.range * 0.7) this.walk(dt, def.speed, false);
+    if (!def.melee || dist > def.range * 0.86) this.walk(dt, def.speed, false);
   }
 }

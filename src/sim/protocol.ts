@@ -9,7 +9,7 @@ export type Item = [number, string, number?];
 export interface RoomOpts { mode: Mode; bots: number; diff: number }
 export type Op = { k: 'hero'; id: HeroId } | { k: 'name'; name: string } | { k: 'buy'; id: string } | { k: 'sell'; i: number } | { k: 'sellLoot' } | { k: 'equip'; i: number; slot?: number } | { k: 'unequip'; slot: 'c0' | 'c1' | 'armor' | 'pack' | 'bag' | 'r'; i?: number } | { k: 'talent'; id: TalentId } | { k: 'respec' };
 export type C2S =
-  | { t: 'hello'; token: string } | { t: 'op'; op: Op } | { t: 'ping'; c: number } | { t: 'solo'; diff: number } | { t: 'quick' } | { t: 'create' } | { t: 'join'; code: string } | { t: 'opts'; o: RoomOpts } | { t: 'start' } | { t: 'leave' }
+  | { t: 'hello'; token: string } | { t: 'op'; op: Op } | { t: 'ping'; c: number } | { t: 'solo'; diff: number; /** 训练场 */ drill?: boolean } | { t: 'quick' } | { t: 'create' } | { t: 'join'; code: string } | { t: 'opts'; o: RoomOpts } | { t: 'start' } | { t: 'leave' }
   | { t: 'cmd'; c: Cmd } | { t: 'open'; id: number } | { t: 'close' } | { t: 'take'; u: number } | { t: 'use'; u: number } | { t: 'drop'; u: number } | { t: 'pick'; i: number } | { t: 'reroll' } | { t: 'pause'; on: boolean } | { t: 'quit' };
 export interface BoxInfo { id: number; name: string; tier: number; p: V3; ry: number; kind: 0 | 1 | 2; empty: boolean } // kind 0 固定箱 1 遗物袋 2 降临祭品
 export interface AgentInfo { id: number; name: string; hero: HeroId; team: number; bot: boolean }
@@ -18,7 +18,7 @@ export interface Score { name: string; hero: HeroId; bot: boolean; out: boolean;
 /** [编号, x, y, z, yaw, pitch, 标记位, 生命比例] */
 export type Pose = [number, number, number, number, number, number, number, number];
 export const FLAG = { cloak: 1, invul: 2, ult: 4, reveal: 8, ally: 16, slow: 32, block: 64, charge: 128, rage: 256, stun: 512, beam: 1024, root: 2048 };
-/** [编号, 种类序号, x, z, yaw, 生命比例, 标记位] 标记位 1 蓄力中 2 已惊醒 4 跟踪中 8 透视 16 扑击中 32 力竭 64 蓄力扑击 512 眩晕 2048 定身 */
+/** [编号, 种类序号, x, z, yaw, 生命比例, 标记位] 标记位 1 蓄力中 2 已惊醒 4 跟踪中 8 透视 16 扑击中 32 力竭 64 蓄力扑击 128 即将命中（弹反提示） 512 眩晕 2048 定身 */
 export type MonsterPose = [number, number, number, number, number, number, number];
 export interface SelfState { f: FighterState; hp: [number, number, number]; mx: [number, number, number]; san: number; dread: number; med: [number, number]; ex: [number, number]; k: number; lv: number; xp: number; inv: boolean; /** 遗物冷却与引导 [剩余, 总长, 引导进度] */ rl: [number, number, number] }
 export interface JobState { id: JobId; n: number; done: boolean }
@@ -31,7 +31,7 @@ export type OrbKind = 0 | 1 | 2 | 3 | 4;
 export type S2C =
   | { t: 'error'; m: string } | { t: 'pong'; c: number } | { t: 'profile'; p: Profile } | { t: 'left' } | { t: 'joined'; code: string; kind: 'solo' | 'quick' | 'private' }
   | { t: 'lobby'; members: MemberInfo[]; playing: boolean; opts: RoomOpts; last: Score[]; auto: number }
-  | { t: 'start'; id: number; hero: HeroId; x: number; z: number; agents: AgentInfo[]; boxes: BoxInfo[]; walls: WallInfo[]; zones: ZoneInfo[]; ext: { x: number; z: number }[]; wait: number; solo: boolean; mode: Mode; tal: Talents }
+  | { t: 'start'; /** 输入序号从这里接着数，重连前的旧输入不会混进来 */ q: number; id: number; hero: HeroId; x: number; z: number; agents: AgentInfo[]; boxes: BoxInfo[]; walls: WallInfo[]; zones: ZoneInfo[]; ext: { x: number; z: number }[]; wait: number; solo: boolean; drill: boolean; mode: Mode; tal: Talents }
   | { t: 'agentAdd'; a: AgentInfo } | { t: 'go' } | { t: 's'; ts: number; ack: number; me: SelfState | null; sp: number; ps: Pose[]; ms: MonsterPose[]; mk: [number, number, number][]; left: number }
   | { t: 'inv'; gear: Gear; armor: number; bag: Item[]; cap: number } | { t: 'box'; id: number; name: string; items: Item[]; hidden: number } | { t: 'shut' } | { t: 'boxAdd'; b: BoxInfo } | { t: 'boxSet'; id: number; empty: boolean }
   | { t: 'aug'; own: AugId[]; pending: number; choices: AugId[]; rerolls: number }

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { HEROES, MATCH } from './config';
+import { HEROES, MATCH, TRUCE } from './config';
 import { BTN, type Cmd } from './fighter';
 import { ITEMS, valueOf } from './items';
 import type { P2 } from './nav';
@@ -20,7 +20,7 @@ export class Brain {
       const dx = pos.x - me.f.pos.x, dz = pos.z - me.f.pos.z, dist = Math.hypot(dx, dz), known = me.lastFoe === id && me.sinceHit < 4; if (dist > (known ? 48 : this.foe?.id === id ? S.range * 1.35 : S.range) * k || (hidden && dist > 3.5)) return;
       const front = (-dx * Math.sin(this.yaw) - dz * Math.cos(this.yaw)) / Math.max(dist, 0.1); if (front < 0.15 && dist > 6 && !known) return; const s = dist * w * (this.foe?.id === id ? 0.6 : 1) * (known ? 0.6 : 1); if (s < score && this.room.world.sees(eye, aim)) { score = s; best = { id, pos, aim, dist, agent }; }
     };
-    for (const a of this.room.agents) if (a !== me && a.alive && a.team !== me.team) consider(a.id, a.f.pos, a.f.chest(), 0.85, a.f.cloakT > 0, a.brain ? (this.room.extractOpen ? 0.65 : 0.45) : 1, true); // AI 之间不主动远距离开战，把对手留给真人
+    for (const a of this.room.agents) if (a !== me && a.alive && a.team !== me.team) consider(a.id, a.f.pos, a.f.chest(), 0.85, a.f.cloakT > 0, a.member && MATCH.time - this.room.left < TRUCE[this.room.opts.diff] && !me.member ? 0.26 : a.brain ? (this.room.extractOpen ? 0.65 : 0.45) : 1, true); // AI 之间不主动远距离开战，把对手留给真人
     for (const m of this.room.monsters) consider(m.id, m.pos, m.chest, m.boss ? 3 : 1, false, m.boss ? 0.5 : 1, false); const b = best as Foe | null; if (b) { if (this.foe?.id !== b.id) this.seen = 0; this.foe = b; this.lost = 0; } return b;
   }
   private go(p: P2) { this.goal = p; this.path = this.room.world.nav.path(this.me.f.pos, p); }

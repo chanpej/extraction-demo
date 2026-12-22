@@ -29,6 +29,8 @@ export const SWINGS: Record<'warden' | 'rivet', Swing[]> = {
   warden: [{ dmg: 39, windup: 0.1, gap: 0.36, reach: 3.1, arc: 0.45, push: 0 }, { dmg: 39, windup: 0.1, gap: 0.36, reach: 3.1, arc: 0.45, push: 0 }, { dmg: 62, windup: 0.17, gap: 0.58, reach: 3.4, arc: 0.55, push: 2 }],
   rivet: [{ dmg: 62, windup: 0.22, gap: 0.7, reach: 3.4, arc: 0.2, push: 4 }, { dmg: 62, windup: 0.22, gap: 0.7, reach: 3.4, arc: 0.2, push: 4 }],
 };
+/** 弹反：窗口时长、两次弹反之间的最短间隔、怪物出手前多久亮出提示 */
+export const PARRY = { window: 0.24, cd: 0.5, cue: 0.34, maxDelay: 0.25 };
 export const SPELL = { binder: { dmg: 24, gap: 0.32, speed: 38, turn: 1.5, life: 1.6 }, whisper: { dmg: 24, charge: 0.45, cd: 1.6, san: 4 }, lantern: { dmg: 26, gap: 0.36, speed: 38, turn: 0.7, life: 1.5 }, beam: { heal: 42, dmg: 42, range: 20 }, punch: { dmg: 45, bonus: 60, wall: 55, time: 0.42 }, hook: { range: 30, speed: 27, time: 1.1 } };
 
 // ---------- 怪物 ----------
@@ -44,7 +46,11 @@ export type MonsterId = keyof typeof MONSTERS;
 export const MONSTER_IDS = Object.keys(MONSTERS) as MonsterId[];
 export const THREAT = { hp: 0.14, damage: 0.1 };
 /** 怪物强度随难度变化 */
-export const TIER_HP = [0.8, 1, 1.2], TIER_DMG = [0.62, 0.85, 1.1];
+export const TIER_HP = [0.8, 0.95, 1.2], TIER_DMG = [0.62, 0.74, 1.05];
+/** 难度更多体现在行为上：同时扑上来的近战数量、出手前摇倍率、AI 调查员对真人的伤害 */
+export const TIER_PACK = [1, 2, 3], TIER_WIND = [1.2, 1, 0.86], TIER_RIVAL = [0.42, 0.5, 0.78];
+/** 开局这么多秒内，AI 调查员只对贴近的真人动手，免得刚落地就被围攻 */
+export const TRUCE = [120, 90, 75];
 /** 潜行：走得慢，但怪物更难察觉；从背后或趁其不备出手算暗杀 */
 export const STEALTH = { speed: 0.5, detect: 0.42, run: 1.35, melee: 2.6, spell: 1.7 };
 
@@ -62,4 +68,4 @@ export const JOBS: Record<JobId, { name: string; desc: string; need: number; mon
 };
 export const JOB_IDS = Object.keys(JOBS) as JobId[];
 /** 紧张感调度：平静超过 gap 秒就派出跟踪者；每过一分钟间隔缩短 step 秒，不低于 min */
-export const PACE = { clear: 54, gap: 62, step: 7, min: 26, diff: [1.2, 1, 0.8], relief: 30 };
+export const PACE = { clear: 54, gap: 62, step: 7, min: 26, diff: [1.2, 1, 0.72], relief: 30 };
