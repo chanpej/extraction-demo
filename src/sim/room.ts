@@ -36,19 +36,20 @@ export class Agent {
 }
 
 export class Room {
-  readonly world = new World(); readonly members: Member[] = []; agents: Agent[] = []; monsters: Monster[] = []; boxes: Box[] = [];
+  readonly world = World.take(); readonly members: Member[] = []; agents: Agent[] = []; monsters: Monster[] = []; boxes: Box[] = [];
   phase: 'lobby' | 'count' | 'play' = 'lobby'; opts: RoomOpts = { mode: 'ffa', bots: 6, diff: 1 }; auto = 0; paused = false; /** 训练场：怪物逐个上场，不会死，也不动存档 */ drill = false; private course = 0; private rest = 0;
   time = 0; left = 0; threat = 0; extracts: { x: number; z: number }[] = [];
   private later: { at: number; run: () => void }[] = []; private tolls: { p: THREE.Vector3; left: number }[] = []; private walls: Wall[] = []; private zones: Zone[] = []; private orbs: Orb[] = []; private uid = 100; private names: string[] = []; private fresh = 0; private freshLeft = 0; private wait = 0; private opened = false; private ticks = 0; private last: Score[] = []; private drops: { at: number; eta: number; x: number; z: number }[] = []; private sight = new Map<number, number>();
   constructor(readonly code: string, readonly kind: 'solo' | 'quick' | 'private', private onSave: (m: Member) => void = () => {}) {}
-  dispose() { this.agents.forEach(a => a.f.dispose()); this.agents = []; this.world.physics.free(); }
+  private gone = false;
+  dispose() { if (this.gone) return; this.gone = true; this.agents.forEach(a => a.f.dispose()); this.agents = []; World.give(this.world); }
 
   // ---------- 房间 ----------
   join(m: Member): boolean { if (this.members.length >= MATCH.maxHumans) return false; this.members.push(m); m.send({ t: 'joined', code: this.code, kind: this.kind }); this.lobby(); return true; }
   /** 主动离开：局内视为阵亡 */
   leave(m: Member) { if (m.agent?.alive) this.eliminate(m.agent, null, '离开了战场'); const i = this.members.indexOf(m); if (i >= 0) this.members.splice(i, 1); this.lobby(); }
   /** 掉线：局内保留一段时间等待重连，否则直接离开。返回是否保留了席位 */
-  drop(m: Member): boolean { m.online = false; m.send = () => {}; if (m.agent?.alive) { m.offT = MATCH.reconnect; m.agent.queue = []; return true; } this.leave(m); return false; }
+  drop(m: Member): boolean { this.paused = false; /* 暂停时断线也要继续计时，否则房间永远不会释放 */ m.online = false; m.send = () => {}; if (m.agent?.alive) { m.offT = MATCH.reconnect; m.agent.queue = []; return true; } this.leave(m); return false; }
   resume(m: Member, send: Member['send']) { m.send = send; m.online = true; send({ t: 'joined', code: this.code, kind: this.kind }); if (m.agent?.alive) { m.agent.ack = m.agent.lastQ += 1000; m.agent.queue = []; this.sendStart(m.agent); if (this.phase === 'play') send({ t: 'go' }); } else this.lobby(); }
   private lobby() {
     this.members.forEach(m => m.send({ t: 'lobby', playing: this.phase !== 'lobby', opts: this.opts, auto: Math.ceil(this.auto), last: this.last.map(s => ({ ...s, you: m.score === s })), members: this.members.map((x, i): MemberInfo => ({ name: x.profile.name, hero: x.profile.hero, level: x.profile.level, host: i === 0, you: x === m, state: x.agent?.state ?? 'lobby' })) }));

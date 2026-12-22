@@ -5,18 +5,31 @@ import { flatten, type Assets, type ModelId } from './assets';
 import { FREE as NOPROBE, applyGI, type Probe } from './gi';
 import { BEASTS, FOREARMS, LOOKS, ripple } from './looks';
 import { FREE, beastPose, gripFrame, pose, type ActKind, type Hand, type Hold, type Pose } from './moves';
+import { compact, simplify } from './lod';
 import { cap, egg, sculpt, type Prim } from './sculpt';
 import { Tentacles, type Limb } from './tentacle';
 
-let A: Assets | null = null; const coats = new Map<string, THREE.BufferGeometry>();
+let A: Assets | null = null; const coats = new Map<string, THREE.BufferGeometry[]>();
 export const setPeople = (a: Assets) => { A = a; };
-/** 载入时提前雕好所有造型，避免对局中卡顿；分帧进行 */
-export async function sculptAll(step: () => Promise<void>) { for (const id of [...Object.keys(LOOKS), 'deep', 'brute', 'cult', 'lure']) { coat(id); await step(); } blob(); }
+const BODIES = [...Object.keys(LOOKS), 'deep', 'brute', 'cult', 'lure'], sleeves = new Map<HeroId, THREE.BufferGeometry>();
+/** 第一人称的袖子 */
+function sleeve(id: HeroId) { let g = sleeves.get(id); if (!g) sleeves.set(id, (g = compact(simplify(sculpt(FOREARMS[id], 0.0065, boneList, (x, y, z, m) => (m < 0.3 ? Math.sin(x * 62 + Math.sin(z * 45 + y * 30) * 1.9) * 0.0034 + Math.sin(y * 70 + x * 33) * 0.0018 : 0)), 0.5, 0.004)))); return g; }
+/** 烘焙脚本用：给定骨骼名单，雕出全部造型 */
+export function carve(bones: string[]) { boneList = bones; const out: Record<string, THREE.BufferGeometry[]> = {}; for (const id of BODIES) out[id] = coat(id); out.shog = blobs(); for (const id of Object.keys(LOOKS) as HeroId[]) out[`sleeve-${id}`] = [sleeve(id)]; return out; }
+/** 造型用到的全部骨骼名 */
+export const boneNames = () => [...new Set([...Object.values(LOOKS), ...Object.values(BEASTS), ...Object.values(FOREARMS)].flat().flatMap(p => [p.bone, p.to ?? p.bone]))];
+/** 读入烘焙好的造型；文件里记着烘焙时的骨骼顺序，这里换算成模型实际的顺序 */
+export function setBodies(bones: string[], shapes: Record<string, THREE.BufferGeometry[]>) {
+  if (!boneList.length) rig(); const at = bones.map(b => Math.max(0, boneList.indexOf(b))); for (const list of Object.values(shapes)) for (const g of list) { const s = g.attributes.skinIndex as THREE.BufferAttribute | undefined; if (s) for (let i = 0; i < s.array.length; i++) s.array[i] = at[s.array[i]]; g.computeBoundingSphere(); }
+  for (const id of BODIES) coats.set(id, shapes[id]); lumps = shapes.shog; for (const id of Object.keys(LOOKS) as HeroId[]) sleeves.set(id, shapes[`sleeve-${id}`][0]);
+}
+/** 三级精度：贴身、中距离、远处。雕刻出来的网格非常均匀，合并平坦处的三角形几乎看不出差别 */
+const levels = (g: THREE.BufferGeometry) => [compact(simplify(g, 0.36, 0.004)), compact(simplify(g, 0.11, 0.02)), compact(simplify(g, 0.035, 0.06))], tier = (d: number) => (d < 4.5 ? 0 : d < 13 ? 1 : 2);
 const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), clamp = THREE.MathUtils.clamp, DISC = new THREE.CircleGeometry(0.42, 24).rotateX(-Math.PI / 2);
 const v1 = V(), v2 = V(), v4 = V(), q1 = Q(), q2 = Q(), q3 = Q();
 type Bones = Record<string, THREE.Bone>;
 export interface Motion { vx: number; vz: number; yaw: number; pitch: number; air: boolean; hold: Hold }
-export interface Body { readonly root: THREE.Group; readonly scale: number; update(dt: number, m: Motion): void; act(k: ActKind, n?: number): void; /** at 是命中点，dir 是受力方向 */ hit(at?: THREE.Vector3, dir?: THREE.Vector3, heavy?: boolean): void; setXray(v: boolean, c?: number): void; setCloak(k: number): void; hand(out: THREE.Vector3): THREE.Vector3; blade(): { a: THREE.Vector3; b: THREE.Vector3 } | null; die(push: THREE.Vector3): void; corpse(dt: number): boolean; dispose(): void }
+export interface Body { readonly root: THREE.Group; readonly scale: number; update(dt: number, m: Motion): void; act(k: ActKind, n?: number): void; /** at 是命中点，dir 是受力方向 */ hit(at?: THREE.Vector3, dir?: THREE.Vector3, heavy?: boolean): void; setXray(v: boolean, c?: number): void; setCloak(k: number): void; hand(out: THREE.Vector3): THREE.Vector3; blade(): { a: THREE.Vector3; b: THREE.Vector3 } | null; /** 按距离切换精度 */ lod(d: number): void; /** 不在视野里时只推进时间 */ skip(dt: number): void; die(push: THREE.Vector3): void; corpse(dt: number): boolean; dispose(): void }
 
 // ---------- 骨骼与反向动力学 ----------
 function turn(b: THREE.Bone, q: THREE.Quaternion) { b.parent!.getWorldQuaternion(q1); q2.copy(q1).invert().multiply(q).multiply(q1); b.quaternion.premultiply(q2); }
@@ -55,17 +68,19 @@ const CLOTH: Record<HeroId, [number, number, number]> = { warden: [0.16, 0.14, 0
 function dye(s: THREE.WebGLProgramParametersWithUniforms) { s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', 'vec4 cl=texture2D(map,vMapUv); float cy=dot(cl.rgb,vec3(.3,.59,.11)); diffuseColor.rgb*=mix(vec3(cy),cl.rgb,.12)*1.15;'); }
 /** 只保留由指定骨骼控制的三角形 */
 function keep(o: THREE.SkinnedMesh, test: (n: string) => boolean) { const ok = new Set<number>(); o.skeleton.bones.forEach((b, i) => { if (test(b.name.replace(/mixamorig:?/, ''))) ok.add(i); }); const g = o.geometry.clone(), I = g.index!, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, on = (v: number) => { let w = 0; for (let k = 0; k < 4; k++) if (ok.has(si.getComponent(v, k))) w += sw.getComponent(v, k); return w > 0.55; }, out: number[] = []; for (let i = 0; i < I.count; i += 3) { const t = [I.getX(i), I.getX(i + 1), I.getX(i + 2)]; if (t.every(on)) out.push(...t); } g.setIndex(out); return g; }
-const under = new Map<string, THREE.BufferGeometry>();
+const under = new Map<string, THREE.BufferGeometry[]>();
 let boneList: string[] = [];
 function rig() { const model = SkeletonUtils.clone(A!.models.soldier.scene), bones: Bones = {}, skins: THREE.SkinnedMesh[] = []; model.traverse(o => { if (o instanceof THREE.Bone) bones[o.name.replace(/mixamorig:?/, '')] = o; if (o instanceof THREE.SkinnedMesh) skins.push(o); }); if (!boneList.length) boneList = Object.keys(bones); return { model, bones, skins }; }
-function coat(id: string) { let g = coats.get(id); if (!g) { if (!boneList.length) rig(); const p: Prim[] = id in LOOKS ? LOOKS[id as HeroId] : BEASTS[id as 'deep']; g = sculpt(p, id in LOOKS || id === 'cult' ? 0.0135 : 0.0105, boneList, ripple); coats.set(id, g); } return g; }
+function coat(id: string) { let g = coats.get(id); if (!g) { if (!boneList.length) rig(); const p: Prim[] = id in LOOKS ? LOOKS[id as HeroId] : BEASTS[id as 'deep']; g = levels(sculpt(p, id in LOOKS || id === 'cult' ? 0.0135 : 0.0105, boneList, ripple)); coats.set(id, g); } return g; }
 
 // ---------- 武器 ----------
 const HELD: Partial<Record<HeroId, { id: ModelId; s: number; y: number; tip: number; ry: number }>> = { warden: { id: 'antique_estoc', s: 0.86, y: 0, tip: 1.08, ry: 0 }, rivet: { id: 'ornate_war_hammer', s: 1.95, y: 0.02, tip: 1.02, ry: 0 } };
-function prop(id: ModelId, probe: Probe, mats: THREE.Material[]) { const g = new THREE.Group(); for (const p of flatten(A!.models[id]).parts) { const m = p.mat.clone(); m.onBeforeCompile = s => applyGI(s, probe); m.customProgramCacheKey = () => `prop-${probe === NOPROBE}`; if (/glass/i.test(m.name)) { m.transparent = true; m.opacity = 0.25; m.depthWrite = false; } mats.push(m); g.add(new THREE.Mesh(p.geo, m)); } return g; }
+const held = new Map<string, ReturnType<typeof flatten>['parts']>(); // 别人手里的武器用简化模型，自己手里的保持原样
+function prop(id: ModelId, probe: Probe, mats: THREE.Material[]) { const g = new THREE.Group(); const key = `${id}|${probe === NOPROBE}`; let parts = held.get(key); if (!parts) { parts = flatten(A!.models[id]).parts; if (probe === NOPROBE) for (const p of parts) p.geo = compact(simplify(p.geo, 0.22, 0.03)); held.set(key, parts); } for (const p of parts) { const m = p.mat.clone(); m.onBeforeCompile = s => applyGI(s, probe); m.customProgramCacheKey = () => `prop-${probe === NOPROBE}`; if (/glass/i.test(m.name)) { m.transparent = true; m.opacity = 0.25; m.depthWrite = false; } mats.push(m); g.add(new THREE.Mesh(p.geo, m)); } return g; }
 const GLOWS = new Map<number, THREE.MeshBasicMaterial>(), glow = (c: number, k: number) => { const key = c * 10 + k; let m = GLOWS.get(key); if (!m) GLOWS.set(key, (m = new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(k) }))); return m; };
+let tome: THREE.BufferGeometry | null = null;
 /** 摊开的魔典：书页微微发光 */
-function book(probe: Probe, mats: THREE.Material[]) { const g = new THREE.Group(), cover = skin('cloth', probe); mats.push(cover); const c = sculpt([egg('x', [-0.075, 0.006, 0], [0.078, 0.009, 0.112], 0x3a1820, { m: 0.5, k: 0.006, tilt: 0 }), egg('x', [0.075, 0.006, 0], [0.078, 0.009, 0.112], 0x3a1820, { m: 0.5, k: 0.006 }), cap('x', [0, 0.004, -0.1], [0, 0.004, 0.1], 0.012, 0.012, 0xa87a3a, { m: 1, k: 0.004 })], 0.008, null); g.add(new THREE.Mesh(c, cover)); const pg = new THREE.PlaneGeometry(0.13, 0.19, 8, 1).rotateX(-Math.PI / 2), P = pg.attributes.position; for (let i = 0; i < P.count; i++) P.setY(i, 0.02 + 0.016 * Math.sin(((P.getX(i) + 0.065) / 0.13) * Math.PI)); pg.computeVertexNormals(); const pm = new THREE.MeshStandardMaterial({ map: runes(), emissiveMap: runes(), emissive: 0x9a5aff, emissiveIntensity: 1.5, color: 0x9a8a70, roughness: 0.9, side: THREE.DoubleSide }); pm.onBeforeCompile = s => applyGI(s, probe); mats.push(pm); for (const s of [-1, 1]) { const m = new THREE.Mesh(pg, pm); m.position.x = s * 0.07; g.add(m); } return g; }
+function book(probe: Probe, mats: THREE.Material[]) { const g = new THREE.Group(), cover = skin('cloth', probe); mats.push(cover); const c = (tome ??= sculpt([egg('x', [-0.075, 0.006, 0], [0.078, 0.009, 0.112], 0x3a1820, { m: 0.5, k: 0.006, tilt: 0 }), egg('x', [0.075, 0.006, 0], [0.078, 0.009, 0.112], 0x3a1820, { m: 0.5, k: 0.006 }), cap('x', [0, 0.004, -0.1], [0, 0.004, 0.1], 0.012, 0.012, 0xa87a3a, { m: 1, k: 0.004 })], 0.008, null)); g.add(new THREE.Mesh(c, cover)); const pg = new THREE.PlaneGeometry(0.13, 0.19, 8, 1).rotateX(-Math.PI / 2), P = pg.attributes.position; for (let i = 0; i < P.count; i++) P.setY(i, 0.02 + 0.016 * Math.sin(((P.getX(i) + 0.065) / 0.13) * Math.PI)); pg.computeVertexNormals(); const pm = new THREE.MeshStandardMaterial({ map: runes(), emissiveMap: runes(), emissive: 0x9a5aff, emissiveIntensity: 1.5, color: 0x9a8a70, roughness: 0.9, side: THREE.DoubleSide }); pm.onBeforeCompile = s => applyGI(s, probe); mats.push(pm); for (const s of [-1, 1]) { const m = new THREE.Mesh(pg, pm); m.position.x = s * 0.07; g.add(m); } return g; }
 let runeTex: THREE.CanvasTexture | null = null;
 function runes() { if (runeTex) return runeTex; const c = document.createElement('canvas'); c.width = 128; c.height = 192; const g = c.getContext('2d')!; g.fillStyle = '#2a2018'; g.fillRect(0, 0, 128, 192); g.strokeStyle = '#d8b8ff'; g.lineWidth = 2; for (let y = 16; y < 180; y += 15) for (let x = 12; x < 112; x += 11) { if (y > 60 && y < 122) continue; g.beginPath(); g.moveTo(x + Math.random() * 7, y); g.lineTo(x + Math.random() * 7, y + 8); g.lineTo(x + Math.random() * 7, y + 3); g.stroke(); } g.beginPath(); g.arc(64, 90, 26, 0, 7); g.stroke(); for (let i = 0; i < 5; i++) { const a = i * 2.513 - 1.57; g.lineTo(64 + Math.cos(a) * 26, 90 + Math.sin(a) * 26); } g.closePath(); g.stroke(); runeTex = new THREE.CanvasTexture(c); runeTex.colorSpace = THREE.SRGBColorSpace; return runeTex; }
 
@@ -95,7 +110,7 @@ export class Hands {
   }
   setHero(id: HeroId) {
     if (this.gear && this.hero === id) return; this.hero = id; if (this.gear) this.root.remove(this.gear.right, this.gear.left); this.gear = new Gear(id, this.probe); this.root.add(this.gear.right, this.gear.left); this.cur = null; this.base.forEach(m => m.color.setRGB(...CLOTH[id]));
-    if (this.sleeve) { this.sleeve.removeFromParent(); this.sleeve.geometry.dispose(); } const g = sculpt(FOREARMS[id], 0.0065, boneList, (x, y, z, m) => (m < 0.3 ? Math.sin(x * 62 + Math.sin(z * 45 + y * 30) * 1.9) * 0.0034 + Math.sin(y * 70 + x * 33) * 0.0018 : 0));
+    if (this.sleeve) this.sleeve.removeFromParent(); const g = sleeve(id);
     const m = skin('cloth', this.probe); m.side = THREE.DoubleSide; this.sleeve = new THREE.SkinnedMesh(g, m); this.sleeve.bind(this.skel, new THREE.Matrix4()); this.sleeve.frustumCulled = false; this.root.add(this.sleeve);
   }
   /** origin 通常是原点（相机处），可加上晃动偏移 */
@@ -112,13 +127,13 @@ export class Hands {
 function wound(m: THREE.Material, root: THREE.Object3D, at: THREE.Vector3, scale: number, i: number, heavy: boolean) { const p = at.clone().sub(root.position).applyAxisAngle(UP, -root.rotation.y).divideScalar(scale), w = (m.userData.wounds as { value: THREE.Vector4[] }).value[i % 4]; w.set(-clamp(p.x, -0.13, 0.13), clamp(p.y * 1.12, 0.95, 1.66), -clamp(p.z, -0.1, 0.13), heavy ? 0.2 : 0.13); }
 /** 有骨骼的角色：调查员、深潜者、祭司、邪教徒。腿部按实际位移播放走跑动画，双手由姿势表驱动 */
 export class Actor implements Body {
-  readonly root = new THREE.Group(); readonly scale: number; private model: THREE.Object3D; private bones: Bones; private mix: THREE.AnimationMixer; private anim: Record<'Idle' | 'Walk' | 'Run', THREE.AnimationAction>; private mats: THREE.Material[] = []; private skinMat: THREE.MeshStandardMaterial; private gear: Gear | null = null; private ghosts: THREE.SkinnedMesh[] = []; private xray = new THREE.MeshBasicMaterial({ color: 0xff4a3a, transparent: true, opacity: 0.2, depthTest: false, depthWrite: false }); private shadow: THREE.Mesh;
+  readonly root = new THREE.Group(); readonly scale: number; private model: THREE.Object3D; private bones: Bones; private mix: THREE.AnimationMixer; private anim: Record<'Idle' | 'Walk' | 'Run', THREE.AnimationAction>; private mats: THREE.Material[] = []; private skinMat: THREE.MeshStandardMaterial; private gear: Gear | null = null; private ghosts: THREE.SkinnedMesh[] = []; private tiers: { m: THREE.Mesh[]; g: THREE.BufferGeometry[] }[] = []; private level = 0; private xray = new THREE.MeshBasicMaterial({ color: 0xff4a3a, transparent: true, opacity: 0.2, depthTest: false, depthWrite: false }); private shadow: THREE.Mesh;
   private leg = 0; private speed = 0; private air = 0; private flash = 0; private crouch = 0; private flinch = 0; private flinchA = 0; private wi = 0; private dead = -1; private fall = V(); private cur: Pose; private kind: ActKind = 'none'; private n = 0; private at = 9; private t = Math.random() * 9; private beast: MonsterId | null; private hero: HeroId | null;
   constructor(id: HeroId | Exclude<MonsterId, 'shog'>) {
     this.hero = id in LOOKS ? (id as HeroId) : null; this.beast = this.hero ? null : (id as MonsterId); this.scale = this.beast ? MONSTERS[this.beast].scale : 1; const r = rig(); this.model = r.model; this.bones = r.bones; r.model.updateWorldMatrix(true, true); const list = boneList.map(n => r.bones[n]), skel = new THREE.Skeleton(list);
-    this.skinMat = skin(this.beast && this.beast !== 'cult' ? 'fish' : 'cloth'); this.mats.push(this.skinMat); const body = new THREE.SkinnedMesh(coat(id), this.skinMat); this.root.add(body); body.bind(skel, new THREE.Matrix4()); const meshes: THREE.SkinnedMesh[] = [body];
-    for (const s of r.skins) { if (!this.hero || /visor/i.test(s.name)) { s.visible = false; continue; } let g = under.get('hero'); if (!g) under.set('hero', (g = keep(s, n => /^(Left|Right)(Leg|Foot|Toe|Hand)/.test(n)))); s.geometry = g; const m = (s.material as THREE.MeshStandardMaterial).clone(); m.color.setRGB(...CLOTH[this.hero]); m.roughness = 0.85; m.metalness = 0; m.transparent = false; m.side = THREE.FrontSide; m.onBeforeCompile = x => { applyGI(x); dye(x); }; m.customProgramCacheKey = () => 'under'; s.material = m; this.mats.push(m); meshes.push(s); }
-    for (const s of meshes) { s.frustumCulled = false; s.receiveShadow = true; const x = s.clone(); x.material = this.xray; x.visible = false; x.renderOrder = 5; x.bind(s.skeleton, s.bindMatrix); s.parent!.add(x); this.ghosts.push(x); }
+    this.skinMat = skin(this.beast && this.beast !== 'cult' ? 'fish' : 'cloth'); this.mats.push(this.skinMat); const shapes = coat(id), body = new THREE.SkinnedMesh(shapes[0], this.skinMat); this.tiers.push({ m: [body], g: shapes }); this.root.add(body); body.bind(skel, new THREE.Matrix4()); const meshes: THREE.SkinnedMesh[] = [body];
+    for (const s of r.skins) { if (!this.hero || /visor/i.test(s.name)) { s.visible = false; continue; } let g = under.get('hero'); if (!g) { const k = keep(s, n => /^(Left|Right)(Leg|Foot|Toe|Hand)/.test(n)); under.set('hero', (g = [compact(k), compact(simplify(k, 0.3, 0.02)), compact(simplify(k, 0.1, 0.06))])); } s.geometry = g[0]; this.tiers.push({ m: [s], g }); const m = (s.material as THREE.MeshStandardMaterial).clone(); m.color.setRGB(...CLOTH[this.hero]); m.roughness = 0.85; m.metalness = 0; m.transparent = false; m.side = THREE.FrontSide; m.onBeforeCompile = x => { applyGI(x); dye(x); }; m.customProgramCacheKey = () => 'under'; s.material = m; this.mats.push(m); meshes.push(s); }
+    for (const s of meshes) { s.frustumCulled = false; s.receiveShadow = true; const x = s.clone(); x.material = this.xray; x.visible = false; x.renderOrder = 5; x.bind(s.skeleton, s.bindMatrix); s.parent!.add(x); this.ghosts.push(x); this.tiers.find(t => t.m[0] === s)?.m.push(x); }
     this.model.rotation.y = Math.PI; this.root.add(this.model); this.root.scale.setScalar(this.scale); const src = A!.models.soldier; this.mix = new THREE.AnimationMixer(this.model); const clip = (n: string) => this.mix.clipAction(src.animations.find(a => a.name === n)!); this.anim = { Idle: clip('Idle'), Walk: clip('Walk'), Run: clip('Run') }; for (const a of Object.values(this.anim)) { a.play(); a.time = Math.random() * 0.6; a.setEffectiveWeight(0); }
     if (this.hero) { this.gear = new Gear(this.hero, NOPROBE); this.mats.push(...this.gear.mats); this.root.add(this.gear.right, this.gear.left); } this.shadow = new THREE.Mesh(DISC, new THREE.MeshBasicMaterial({ color: 0x020203, transparent: true, opacity: 0.5, depthWrite: false })); this.shadow.position.y = 0.04; this.root.add(this.shadow);
     this.cur = this.hero ? pose(this.hero, 'none', 0, 9, FREE) : beastPose(this.beast!, 'none', 9, FREE, 0);
@@ -129,6 +144,8 @@ export class Actor implements Body {
   setCloak(k: number) { if (this.gear) this.gear.right.visible = this.gear.left.visible = k < 0.5; const t = k > 0.01; for (const m of this.mats) { if (m.userData.fixed ?? (m.userData.fixed = m.transparent && !t && m.opacity < 1)) continue; if (m.transparent !== t) { m.transparent = t; m.needsUpdate = true; } m.opacity = 1 - k * 0.94; } (this.shadow.material as THREE.MeshBasicMaterial).opacity = 0.5 * (1 - k); }
   hand(out: THREE.Vector3) { return this.bones.RightHand.getWorldPosition(out); }
   blade() { return this.gear?.ends() ?? null; }
+  lod(d: number) { const k = tier(d); if (k === this.level) return; this.level = k; for (const t of this.tiers) for (const m of t.m) m.geometry = t.g[k]; }
+  skip(dt: number) { this.t += dt; this.at += dt; this.flash = 0; }
   update(dt: number, m: Motion) {
     if (this.dead >= 0) return; this.t += dt; this.at += this.kind === 'swing' || this.kind === 'claw' ? dt / TEMPO : dt; const k = (r: number) => 1 - Math.exp(-r * dt), S = this.scale, s = Math.sin(m.yaw), c = Math.cos(m.yaw), fwd = (m.vx * s + m.vz * c) / S, side = (m.vx * c - m.vz * s) / S, sp = Math.min(Math.hypot(fwd, side), 10); this.speed += (sp - this.speed) * k(12); this.flash = Math.max(0, this.flash - dt * 6); this.air += (+m.air - this.air) * k(10);
     let ang = sp > 0.5 ? Math.atan2(side, fwd) : 0, dir = 1; if (Math.abs(ang) > 1.75) { ang -= Math.sign(ang) * Math.PI; dir = -1; } this.leg += (clamp(ang, -1.2, 1.2) - this.leg) * k(9);
@@ -149,7 +166,7 @@ export class Actor implements Body {
 }
 
 // ---------- 修格斯 ----------
-let lump: THREE.BufferGeometry | null = null;
+let lump: THREE.BufferGeometry | null = null, lumps: THREE.BufferGeometry[] | null = null; const blobs = () => (lumps ??= levels(blob()));
 function blob() {
   if (lump) return lump; const p: Prim[] = [], rnd = (s => () => (s = (s * 16807) % 2147483647) / 2147483647)(77), C = [0x16201c, 0x1c2820, 0x201a24, 0x122020]; p.push(egg('x', [0, 0.75, 0], [1.0, 0.9, 1.0], C[0], { m: 0.5 }), egg('x', [0, 1.45, 0.1], [0.72, 0.7, 0.7], C[1], { m: 0.5, k: 0.25 }), egg('x', [0, 0.02, 0], [1.42, 0.13, 1.36], C[3], { m: 0.6, k: 0.3 }), egg('x', [0.5, 0.01, 0.9], [0.6, 0.08, 0.5], C[3], { m: 0.6, k: 0.2 }), egg('x', [-0.7, 0.01, 0.7], [0.55, 0.08, 0.6], C[3], { m: 0.6, k: 0.2 }));
   for (let i = 0; i < 20; i++) { const a = rnd() * 6.283, h = 0.15 + rnd() * 1.5, r = (1.02 - h * 0.34) * (0.85 + rnd() * 0.25), s = 0.18 + rnd() * 0.24; p.push(egg('x', [Math.cos(a) * r, h, Math.sin(a) * r], [s, s * (0.7 + rnd() * 0.5), s], C[i % 4], { m: 0.5, k: 0.14 })); }
@@ -161,7 +178,7 @@ export class Shoggoth implements Body {
   readonly root = new THREE.Group(); readonly scale = MONSTERS.shog.scale; private mat = skin('fish'); private body: THREE.Mesh; private ghost: THREE.Mesh; private xray = new THREE.MeshBasicMaterial({ color: 0xff4a3a, transparent: true, opacity: 0.3, depthTest: false, depthWrite: false }); private limbs: Tentacles; private big: Tentacles; private flash = 0; private dead = -1; private t = 0; private slam = 9; private wind = 0;
   constructor() {
     const base = this.mat.onBeforeCompile, tm = { value: 0 }, w = { value: 0 }; this.mat.userData.t = tm; this.mat.userData.w = w; this.mat.customProgramCacheKey = () => 'shog'; this.mat.onBeforeCompile = (s, r) => { base.call(this.mat, s, r); Object.assign(s.uniforms, { bT: tm, bW: w }); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float bT,bW;').replace('vO=position; vON=normal;', 'vO=position; vON=normal; float bA=sin(bT*1.6+position.y*4.+position.x*3.)*.045+sin(bT*2.7+position.z*6.-position.y*3.)*.03; transformed+=normal*bA; transformed.xz*=1.+sin(bT*1.1+position.y*2.)*.035-bW*.12; transformed.y*=1.+sin(bT*1.3)*.04+bW*.2;'); };
-    this.body = new THREE.Mesh(blob(), this.mat); this.body.receiveShadow = true; this.ghost = new THREE.Mesh(blob(), this.xray); this.ghost.visible = false; this.root.add(this.body, this.ghost); this.root.scale.setScalar(this.scale);
+    this.body = new THREE.Mesh(blobs()[0], this.mat); this.body.receiveShadow = true; this.ghost = new THREE.Mesh(blobs()[0], this.xray); this.ghost.visible = false; this.root.add(this.body, this.ghost); this.root.scale.setScalar(this.scale);
     const L: Limb[] = Array.from({ length: 9 }, (_, i) => { const a = (i / 9) * 6.283 + 0.3; return { x: Math.sin(a) * 0.95, y: -0.06, z: Math.cos(a) * 0.95, ry: a, len: 1.1 + (i % 3) * 0.25, r: 0.13, phase: i * 2.1, lean: 0.75 }; }); this.limbs = new Tentacles(L, 0xd8ffe8, 1.3); this.limbs.set(1); this.big = new Tentacles([-0.6, 0.62].map((x, i) => ({ x, y: 1.1, z: 0.35, ry: x * 0.5, len: 2.1, r: 0.17, phase: i * 3, lean: 0.35 })), 0xd8ffe8, 1); this.big.set(1); this.root.add(this.limbs.mesh, this.big.mesh);
   }
   update(dt: number, m: Motion) { if (this.dead >= 0) return; this.t += dt; this.slam += dt; this.flash = Math.max(0, this.flash - dt * 6); this.wind += (+m.hold.wind - this.wind) * (1 - Math.exp(-7 * dt)); this.root.rotation.y = m.yaw; this.mat.userData.t.value = this.t * (1 + this.wind); this.mat.userData.w.value = this.wind; (this.mat.userData.hit as { value: number }).value = this.flash; this.big.set(1, this.slam < 0.35 ? 4.5 * (1 - this.slam / 0.6) : 1 - this.wind * 2.6); }
@@ -170,6 +187,8 @@ export class Shoggoth implements Body {
   hit(at?: THREE.Vector3) { this.flash = 1; if (at) { const p = this.body.worldToLocal(at.clone()), w = (this.mat.userData.wounds as { value: THREE.Vector4[] }).value[this.wi++ % 4]; w.set(p.x, p.y, p.z, 0.32); } }
   setXray(v: boolean) { this.ghost.visible = v; }
   setCloak() { /* 不会隐身 */ }
+  lod(d: number) { this.body.geometry = this.ghost.geometry = blobs()[tier(d - 3)]; }
+  skip(dt: number) { this.t += dt; this.slam += dt; }
   hand(out: THREE.Vector3) { return out.copy(this.root.position).setY(3); }
   blade() { return null; }
   die() { this.dead = 0; this.ghost.visible = false; }

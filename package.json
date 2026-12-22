@@ -1,7 +1,7 @@
 {
   "name": "fog-harbor",
   "private": true,
-  "version": "2.3.0",
+  "version": "2.4.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -16,7 +16,8 @@
     "netplay": "vite build --ssr scripts/netplay.ts --outDir node_modules/.netplay --logLevel error && node node_modules/.netplay/netplay.js",
     "assets": "node scripts/fetch-assets.mjs && node scripts/build-assets.mjs",
     "cover": "vite build --ssr scripts/cover.ts --outDir node_modules/.cover --logLevel error && node node_modules/.cover/cover.js",
-    "bake": "vite build --ssr scripts/bake-gi.ts --outDir .sim --logLevel error && node .sim/bake-gi.js"
+    "bake": "vite build --ssr scripts/bake-gi.ts --outDir .sim --logLevel error && node .sim/bake-gi.js",
+    "bodies": "vite build --ssr scripts/bake-bodies.ts --outDir node_modules/.bodies --logLevel error && node node_modules/.bodies/bake-bodies.js"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

@@ -6,6 +6,7 @@ import { STEP } from '../src/sim/fighter';
 import { applyOp } from '../src/sim/profile';
 import type { C2S, S2C } from '../src/sim/protocol';
 import { Room, type Member } from '../src/sim/room';
+import { World } from '../src/sim/world';
 import { Store } from './store';
 
 const MAX_ROOMS = Number(process.env.MAX_ROOMS) || 30, LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -13,7 +14,7 @@ interface Session { key: string; member: Member; room: Room | null; ws: WebSocke
 
 /** 把游戏服务器挂到现有 HTTP 服务上，路径 /ws。exclusive 为 true 时拒绝其他升级请求 */
 export async function attachGameServer(http: Server, o: { db: string; exclusive?: boolean }) {
-  await RAPIER.init();
+  await RAPIER.init(); World.give(World.take()); // 先备好一座城，第一局就能立刻开始
   const store = new Store(o.db), rooms = new Map<string, Room>(), sessions = new Map<string, Session>(), wss = new WebSocketServer({ noServer: true, maxPayload: 2048 });
   http.on('upgrade', (req: IncomingMessage, sock: Duplex, head: Buffer) => {
     if ((req.url ?? '').split('?')[0] !== '/ws') { if (o.exclusive) sock.destroy(); return; }

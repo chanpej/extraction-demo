@@ -12,18 +12,18 @@ const MODELS = ['antique_estoc', 'ornate_war_hammer', 'treasure_chest', 'Lantern
 export type ModelId = (typeof MODELS)[number];
 /** 有远景简化版的模型 */
 const FAR: ModelId[] = ['street_lamp_01', 'wooden_crate_02', 'wine_barrel_01', 'Barrel_01'];
-export interface Assets { tex: Record<SurfaceId, Pbr>; models: Record<ModelId, GLTF>; far: Partial<Record<ModelId, GLTF>>; sky: THREE.DataTexture; gi: Uint8Array }
+export interface Assets { tex: Record<SurfaceId, Pbr>; models: Record<ModelId, GLTF>; far: Partial<Record<ModelId, GLTF>>; sky: THREE.DataTexture; gi: Uint8Array; bodies: ArrayBuffer }
 
 /** 一次载入全部素材；progress 收到 0–1 */
 export async function loadAssets(progress: (k: number) => void, aniso: number): Promise<Assets> {
-  let done = 0; const total = SURFACES.length * 3 + MODELS.length + FAR.length + 2, tick = <T>(v: T) => { progress(++done / total); return v; }, tl = new THREE.TextureLoader(), gl = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  let done = 0; const total = SURFACES.length * 3 + MODELS.length + FAR.length + 3, tick = <T>(v: T) => { progress(++done / total); return v; }, tl = new THREE.TextureLoader(), gl = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const t = (n: string, srgb = false) => tl.loadAsync(`${BASE}tex/${n}.webp`).then(x => { x.wrapS = x.wrapT = THREE.RepeatWrapping; x.anisotropy = aniso; if (srgb) x.colorSpace = THREE.SRGBColorSpace; return tick(x); });
-  const model = (m: string) => gl.loadAsync(`${BASE}models/${m}.glb`).then(g => { g.scene.updateMatrixWorld(true); g.scene.traverse(o => { if (o instanceof THREE.Mesh && !(o instanceof THREE.SkinnedMesh)) o.material = plainGlass(o.material as THREE.Material); }); return tick(g); }), [tex, models, far, sky, gi] = await Promise.all([
+  const model = (m: string) => gl.loadAsync(`${BASE}models/${m}.glb`).then(g => { g.scene.updateMatrixWorld(true); g.scene.traverse(o => { if (o instanceof THREE.Mesh && !(o instanceof THREE.SkinnedMesh)) o.material = plainGlass(o.material as THREE.Material); }); return tick(g); }), [tex, models, far, sky, gi, bodies] = await Promise.all([
     Promise.all(SURFACES.map(async s => { const [c, n, r] = await Promise.all([t(`${s}_c`, true), t(`${s}_n`), t(`${s}_r`)]); return [s, { c, n, r }] as const; })),
     Promise.all(MODELS.map(async m => [m, await model(m)] as const)), Promise.all(FAR.map(async m => [m, await model(`${m}_far`)] as const)),
-    new HDRLoader().setDataType(THREE.HalfFloatType).loadAsync(`${BASE}sky/sky.hdr`).then(tick), fetch(`${BASE}sky/gi.bin`).then(async r => { if (!r.ok) throw new Error('缺少光照数据'); return tick(new Uint8Array(await r.arrayBuffer())); }),
+    new HDRLoader().setDataType(THREE.HalfFloatType).loadAsync(`${BASE}sky/sky.hdr`).then(tick), fetch(`${BASE}sky/gi.bin`).then(async r => { if (!r.ok) throw new Error('缺少光照数据'); return tick(new Uint8Array(await r.arrayBuffer())); }), fetch(`${BASE}bodies.bin`).then(async r => { if (!r.ok) throw new Error('缺少角色造型'); return tick(await r.arrayBuffer()); }),
   ]);
-  return { tex: Object.fromEntries(tex) as Assets['tex'], models: Object.fromEntries(models) as Assets['models'], far: Object.fromEntries(far), sky, gi };
+  return { tex: Object.fromEntries(tex) as Assets['tex'], models: Object.fromEntries(models) as Assets['models'], far: Object.fromEntries(far), sky, gi, bodies };
 }
 
 /** 透射玻璃会让引擎把整个场景重画一遍，换成普通半透明材质 */

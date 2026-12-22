@@ -29,6 +29,10 @@ export class World {
   readonly spawns: P2[] = [{ x: 0, z: -114 }, { x: 40, z: -114 }, { x: -80, z: -112 }, { x: 114, z: -80 }, { x: 114, z: 0 }, { x: 112, z: 78 }, { x: 60, z: 88 }, { x: 0, z: 82 }, { x: -60, z: 88 }, { x: -114, z: 40 }, { x: -114, z: 0 }, { x: -114, z: -40 }];
   readonly extracts: P2[] = [{ x: -90, z: 112 }, { x: 80, z: -113 }, { x: -113, z: -80 }, { x: 30, z: 112 }, { x: -40, z: -113 }, { x: 113, z: 40 }];
   readonly dropSites: P2[] = [{ x: -20, z: 29 }, { x: -100, z: -28 }, { x: 40, z: 40 }, { x: -40, z: 0 }, { x: 80, z: -40 }, { x: 40, z: -80 }, { x: -60, z: 84 }];
+  /** 建一座城要半秒多，用完的留着给下一局 */
+  private static idle: World[] = [];
+  static take() { return World.idle.pop() ?? new World(); }
+  static give(w: World) { if (World.idle.length < 3) World.idle.push(w); else w.physics.free(); }
   private light = new Uint8Array(HALF * HALF * 4); private seed = 4711; private doors: P2[] = [];
   constructor() { this.city(); for (const p of [...this.spawns, ...this.extracts, ...this.dropSites]) this.settle(p); this.physics.step(); this.lightmap(); }
   private rnd() { this.seed = (this.seed * 16807) % 2147483647; return this.seed / 2147483647; }

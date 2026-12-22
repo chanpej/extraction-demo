@@ -10,6 +10,8 @@ interface Shell { m: THREE.Mesh; life: number; max: number; r: number; flat: boo
 interface Bolt { line: THREE.Line; t: number; max: number }
 /** 冲击波球壳：只有边缘发亮，不会糊住视野 */
 function rim(color: number) { return new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { c: { value: new THREE.Color(color) }, o: { value: 1 } }, vertexShader: 'varying float f; void main(){ vec4 w=modelViewMatrix*vec4(position,1.); f=1.-abs(dot(normalize(normalMatrix*normal),normalize(w.xyz))); gl_Position=projectionMatrix*w; }', fragmentShader: 'varying float f; uniform vec3 c; uniform float o; void main(){ gl_FragColor=vec4(c*(pow(f,2.6)*1.2+.03)*o*o,1.); }' }); }
+/** 冲击波与电弧的样本，用于预热 */
+export const rims = (): THREE.Object3D[] => [new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), rim(0xffffff)), new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 1, 0)]), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }))];
 export const ORB_COLOR = [0x8a4aff, 0xb060ff, 0xffa040, 0xff5a20, 0x7ad050] as const;
 
 /** 粒子（发光）、烟尘血雾（遮挡）、弹道、冲击波。全部放在雾气合成之后的特效层 */

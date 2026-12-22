@@ -47,6 +47,9 @@ it('训练场：怪物逐个上场，不会死，不动存档', () => {
   for (let i = 0; i < 60 * 45; i++) { room.tick(); most = Math.max(most, room.monsters.length); } expect(most).toBe(1); expect(log.filter(x => x.t === 'hurt').length).toBeGreaterThan(4); expect(m.agent!.alive).toBe(true); room.monsters[0].hp = 0; room.monsters.length = 0; for (let i = 0; i < 200; i++) room.tick(); expect(room.monsters).toHaveLength(1);
   room.handle(m, { t: 'quit' }); room.tick(); expect(log.some(x => x.t === 'over')).toBe(true); expect(room.phase).toBe('lobby'); expect(JSON.stringify(profile)).toBe(before); room.dispose();
 });
+it('单人局暂停时关掉网页，房间照样会到期释放', () => {
+  const room = new Room('T', 'solo'), m: Member = { key: 'a', profile: newProfile(), online: true, offT: 0, agent: null, score: null, send: () => {} }; room.opts = { mode: 'ffa', bots: 0, diff: 0 }; room.join(m); room.start(); for (let i = 0; i < 200; i++) room.tick(); room.handle(m, { t: 'pause', on: true }); room.drop(m); m.offT = 0.2; for (let i = 0; i < 30; i++) room.tick(); expect(room.phase).toBe('lobby'); expect(room.members).toHaveLength(0); room.dispose();
+});
 it('怪物不会挤进人的身体里', () => {
   const { room, ps: [p] } = setup('warden'); const at = p.a.f.pos, m = new Monster(9999, 'deep', { x: at.x, z: at.z - 0.3 }, { x: at.x, z: at.z }, 0, 99, 0); room.monsters = [m]; m.provoke(p.a.id, p.a.f.eye()); let close = 9; for (let i = 0; i < 400; i++) { p.a.hp = 200; room.tick(); if (i > 60 && m.leapT <= 0) close = Math.min(close, Math.hypot(m.pos.x - p.a.f.pos.x, m.pos.z - p.a.f.pos.z)); } expect(close).toBeGreaterThan(1.1); expect(p.hurts().length).toBeGreaterThan(1); room.dispose();
 });

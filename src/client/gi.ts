@@ -1,9 +1,11 @@
 import * as THREE from 'three';
-import { GI } from './palette';
+import { GI, MOON_DIR } from './palette';
 
 /** 全局光照：所有标准材质都从烘焙好的三维光照体取环境光，动态角色走进屋里也会自然变暗 */
 type Shader = THREE.WebGLProgramParametersWithUniforms;
 const vol = { value: null as THREE.Data3DTexture | null }; let cpu: Uint8Array | null = null;
+/** 夜空的反射用三个颜色近似：地平线、天顶、月晕。比逐像素查立方图便宜得多 */
+export const SKY = { skA: { value: new THREE.Color(0.02, 0.026, 0.034) }, skB: { value: new THREE.Color(0.02, 0.026, 0.034) }, skG: { value: new THREE.Color(0, 0, 0) }, skD: { value: MOON_DIR } };
 export interface Probe { value: THREE.Vector4 }
 export const FREE: Probe = { value: new THREE.Vector4(0, 0, 0, 0) };
 
@@ -16,13 +18,17 @@ export const GI_FN = `uniform highp sampler3D giTex; vec4 giAt(vec3 p){ vec4 g=t
 export const giUniform = vol;
 /** probe.w 为 1 时整个物体使用同一个采样点（第一人称武器） */
 export function applyGI(s: Shader, probe: Probe = FREE) {
-  s.uniforms.giTex = vol; s.uniforms.giFix = probe;
-  s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${GI_FN}\nuniform vec4 giFix;`).replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
+  s.uniforms.giTex = vol; s.uniforms.giFix = probe; Object.assign(s.uniforms, SKY);
+  s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${GI_FN}\nuniform vec4 giFix; uniform vec3 skA,skB,skG,skD;\n#ifndef SKY_K\n#define SKY_K 1.\n#endif`).replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
     { vec3 gP = giFix.w > .5 ? giFix.xyz : cameraPosition - transpose(mat3(viewMatrix)) * vViewPosition; vec3 gN = transpose(mat3(viewMatrix)) * nonPerturbedNormal, gM = transpose(mat3(viewMatrix)) * normal;
       vec4 g = giAt(gP + gN * .62); vec3 gE = g.rgb * 1.7; irradiance = gE * (.78 + .34 * dot(gM, normalize(gN + vec3(0., .6, 0.))));
-      #if defined( USE_ENVMAP ) && defined( STANDARD )
+      #if defined( STANDARD )
         // 沿反射方向在光照体里取样，让湿滑表面映出附近的灯火
-        vec3 gR = reflect(-transpose(mat3(viewMatrix)) * geometryViewDir, gM); vec4 g1 = giAt(gP + gN * .4 + gR * 1.6), g2 = giAt(gP + gN * .4 + gR * 4.2); float gV = smoothstep(.02, .55, g.a); radiance = radiance * gV * .55 + mix(g1.rgb * .5 + g2.rgb * .5, gE * .45, clamp(material.roughness * 1.08, 0., 1.));
+        vec3 gR = reflect(-transpose(mat3(viewMatrix)) * geometryViewDir, gM); vec4 g1 = giAt(gP + gN * .4 + gR * 1.6), g2 = giAt(gP + gN * .4 + gR * 4.2); float gV = smoothstep(.02, .55, g.a);
+        #ifndef USE_ENVMAP
+          radiance = (mix(skA, skB, smoothstep(-.15, .75, gR.y)) + skG * pow(max(dot(gR, skD), 0.), mix(28., 2., material.roughness))) * SKY_K;
+        #endif
+        radiance = radiance * gV * .55 + mix(g1.rgb * .5 + g2.rgb * .5, gE * .45, clamp(material.roughness * 1.08, 0., 1.));
       #endif
     }`);
 }
