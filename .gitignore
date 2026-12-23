@@ -9,3 +9,5 @@ data/
 .env.*
 .claude/settings.local.json
 assets-src/
+# Mixamo 素材不随仓库分发，由 scripts/fetch-soldier.mjs 取得
+public/assets/models/soldier.glb

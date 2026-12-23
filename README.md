@@ -4,7 +4,7 @@
 
 ## 开始玩
 
-双击 `start-game.cmd`，它会安装依赖、构建并打开 http://localhost:8080 。需要 Node.js 22.13 或更新版本，建议用 Chrome 或 Edge。
+双击 `start-game.cmd`，它会安装依赖、下载人物动画（2.2 MB）、构建并打开 http://localhost:8080 。需要 Node.js 22.13 或更新版本，建议用 Chrome 或 Edge。
 
 和同一局域网的朋友一起玩：在命令行运行 `start-game.cmd lan`，把“你的局域网 IP:8080”发给朋友；Windows 防火墙弹窗时只允许专用网络。
 
@@ -51,7 +51,8 @@
 | `npm run playtest -- 25 2 6 early` | 只打开局 90 秒，列出每次暴毙是被谁、用多久打死的 |
 | `npm run bodies` | 改动角色造型（`looks.ts`、`sculpt.ts`、`lod.ts`）后重新烘焙角色模型（约 20 秒） |
 | `npm run bake` | 改动地图后重新烘焙光照（约 2 分钟） |
-| `npm run assets` | 重新下载并压缩 Poly Haven 素材（日常不需要；还需自备 `assets-src/characters/Soldier.glb`） |
+| `npm run assets` | 重新下载并压缩 Poly Haven 素材（日常不需要） |
+| `npm run soldier` | 取得人物骨架与动画；授权不允许随仓库分发，所以缺少时会自动从 three.js 官方仓库下载，`dev` 和 `build` 之前都会检查 |
 | `npm run build` / `npm start` | 构建 / 运行正式版 |
 
 开发时可用的网址参数：`?as=名字` 在同一浏览器里开不同账号，`?lag=50` 模拟单程 50ms 延迟。控制台里还有 `shot`、`solo`、`auto` 等调试函数，以及一组性能工具：`perf()` 固定机位的显卡分段耗时，`tour()` 自动边走边打量流畅度，`tour(20,'spikes')` 找出每次卡顿的原因，`ab(开, 关)` 逐帧交替比较某项功能的开销，见 `src/client/dev.ts`。
