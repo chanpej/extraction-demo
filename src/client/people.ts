@@ -124,12 +124,13 @@ export class Hands {
 }
 
 /** 红色描边：把模型沿法线撑大一圈，只画背面。线宽按屏幕算，远近一样醒目；深度略往后推，不会画到自己身上；远处加亮，抵消雾气 */
-export const RIM_K = { value: 1 };
+/** RIM_K 抵消自动曝光；RIM_S 是设置里的描边强度 0–1 */
+export const RIM_K = { value: 1 }, RIM_S = { value: 0.4 };
 function rimMat(skinned: boolean, rgb: string, more?: (s: THREE.WebGLProgramParametersWithUniforms) => void) {
   const m = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.BackSide, fog: false }); m.customProgramCacheKey = () => `rim-${skinned}-${!!more}-${rgb}`;
-  m.onBeforeCompile = s => { s.uniforms.rK = RIM_K; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying float rD;').replace('#include <project_vertex>', `#include <project_vertex>
-    vec3 rN=normalize(normalMatrix*${skinned ? 'objectNormal' : 'normal'}); vec2 rO=rN.xy/max(length(rN.xy),.35); rD=-mvPosition.z; vec4 rB=projectionMatrix*(mvPosition-vec4(0.,0.,min(.3,rD*.08),0.)); gl_Position.z=rB.z/rB.w*gl_Position.w; gl_Position.xy+=rO*vec2(projectionMatrix[0][0]/projectionMatrix[1][1],1.)*.0072*gl_Position.w;`);
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float rD; uniform float rK;').replace('#include <opaque_fragment>', `outgoingLight=vec3(${rgb})*rK*min(exp(rD*.03),4.);\n#include <opaque_fragment>`); more?.(s); };
+  m.onBeforeCompile = s => { s.uniforms.rK = RIM_K; s.uniforms.rS = RIM_S; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying float rD; uniform float rS;').replace('#include <project_vertex>', `#include <project_vertex>
+    vec3 rN=normalize(normalMatrix*${skinned ? 'objectNormal' : 'normal'}); vec2 rO=rN.xy/max(length(rN.xy),.35); rD=-mvPosition.z; vec4 rB=projectionMatrix*(mvPosition-vec4(0.,0.,min(.3,rD*.08),0.)); gl_Position.z=rB.z/rB.w*gl_Position.w; gl_Position.xy+=rO*vec2(projectionMatrix[0][0]/projectionMatrix[1][1],1.)*mix(.0024,.0074,rS)*gl_Position.w;`);
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float rD; uniform float rK,rS;').replace('#include <opaque_fragment>', `outgoingLight=vec3(${rgb})*rK*mix(.3,1.,rS)*min(exp(rD*.03),4.);\n#include <opaque_fragment>`); more?.(s); };
   return m;
 }
 const RED = '.85,.0,.022', RIM = rimMat(true, RED), RIM_ALLY = rimMat(true, '.05,.30,.48');
