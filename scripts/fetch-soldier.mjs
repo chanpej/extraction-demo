@@ -10,12 +10,12 @@ const good = b => createHash('sha256').update(b).digest('hex') === SHA;
 
 if (existsSync(OUT) && !process.argv.includes('--force')) process.exit(0);
 if (!existsSync(RAW) || !good(readFileSync(RAW))) {
-  console.log('首次运行，正在下载人物动画（2.2 MB）…'); let data = null;
-  for (const url of URLS) try { const r = await fetch(url, { signal: AbortSignal.timeout(60000) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); const b = Buffer.from(await r.arrayBuffer()); if (!good(b)) throw new Error('文件校验不通过'); data = b; break; } catch (e) { console.log(`  ${new URL(url).hostname} 下载失败：${e.cause?.code ?? e.message}`); }
-  if (!data) { console.error(`\n没能下载人物动画。请用浏览器打开下面的地址，把文件存成 ${RAW} 后重试：\n${URLS.at(-1)}\n`); process.exit(1); }
+  console.log('First run: downloading character animations (2.2 MB)...'); let data = null;
+  for (const url of URLS) try { const r = await fetch(url, { signal: AbortSignal.timeout(60000) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); const b = Buffer.from(await r.arrayBuffer()); if (!good(b)) throw new Error('checksum mismatch'); data = b; break; } catch (e) { console.log(`  ${new URL(url).hostname} failed: ${e.cause?.code ?? e.message}`); }
+  if (!data) { console.error(`\nCould not download the character animations. Open the link below in a browser, save the file as ${RAW}, then try again:\n${URLS.at(-1)}\n`); process.exit(1); }
   mkdirSync(dirname(RAW), { recursive: true }); writeFileSync(RAW, data);
 }
 const [{ NodeIO }, { ALL_EXTENSIONS }, { dedup, meshopt, prune, textureCompress }, { MeshoptEncoder }, { default: sharp }] = await Promise.all(['@gltf-transform/core', '@gltf-transform/extensions', '@gltf-transform/functions', 'meshoptimizer', 'sharp'].map(m => import(m)));
 await MeshoptEncoder.ready; const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.encoder': MeshoptEncoder }), doc = await io.read(RAW);
 await doc.transform(dedup(), prune(), textureCompress({ encoder: sharp, targetFormat: 'webp', quality: 88 }), meshopt({ encoder: MeshoptEncoder, level: 'medium' }));
-mkdirSync(dirname(OUT), { recursive: true }); await io.write(OUT, doc); console.log('人物动画已就绪');
+mkdirSync(dirname(OUT), { recursive: true }); await io.write(OUT, doc); console.log('Character animations ready.');

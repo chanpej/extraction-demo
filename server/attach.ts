@@ -40,7 +40,7 @@ export async function attachGameServer(http: Server, o: { db: string; exclusive?
     ws.on('close', () => { clearInterval(beat); clearInterval(refill); if (!s || s.ws !== ws) return; s.ws = null; const r = s.room; if (r) { if (!r.drop(s.member)) s.room = null; sweep(r); } forget(s); });
     const enter = (r: Room | null, start = false) => { if (!s) return; if (!r) { fail('服务器房间已满，请稍后再试'); return; } leave(s); s.member.score = null; if (!r.join(s.member)) { fail('房间人数已满'); return; } s.room = r; if (start) r.start(); };
 
-    ws.on('message', raw => { try { handle(String(raw)); } catch (e) { console.error('处理消息出错', e); } }); // 单个客户端的坏消息不能拖垮整个服务器
+    ws.on('message', raw => { try { handle(String(raw)); } catch (e) { console.error('Error while handling a message:', e); } }); // 单个客户端的坏消息不能拖垮整个服务器
     const handle = (raw: string) => {
       if (--budget < 0) { ws.close(1008, 'rate'); return; }
       let m: C2S; try { m = JSON.parse(raw); } catch { return; } if (!m || typeof m !== 'object') return;
@@ -70,7 +70,7 @@ export async function attachGameServer(http: Server, o: { db: string; exclusive?
   let last = performance.now(), acc = 0;
   const loop = setInterval(() => {
     const now = performance.now(); acc = Math.min(acc + (now - last) / 1000, 0.25); last = now;
-    while (acc >= STEP) { acc -= STEP; for (const r of [...rooms.values()]) { try { r.tick(); } catch (e) { console.error(`房间 ${r.code} 出错`, e); } sweep(r); } }
+    while (acc >= STEP) { acc -= STEP; for (const r of [...rooms.values()]) { try { r.tick(); } catch (e) { console.error(`Error in room ${r.code}:`, e); } sweep(r); } }
   }, 4);
   const tidy = setInterval(() => { for (const s of sessions.values()) if (!s.ws) { if (s.room && !s.room.members.includes(s.member)) s.room = null; forget(s); } }, 5000);
   const close = () => { clearInterval(loop); clearInterval(tidy); wss.clients.forEach(c => c.terminate()); store.close(); };

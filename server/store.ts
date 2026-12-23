@@ -17,7 +17,7 @@ export class Store {
   load(key: string): Profile {
     const hit = this.live.get(key); if (hit) return hit;
     const row = this.db.prepare('SELECT data FROM profiles WHERE id = ?').get(key) as { data: string } | undefined; let p = newProfile();
-    if (row) { try { p = sanitize(JSON.parse(row.data)); } catch { console.error('存档损坏，已重置：', key.slice(0, 8)); } }
+    if (row) { try { p = sanitize(JSON.parse(row.data)); } catch { console.error('Corrupted save was reset:', key.slice(0, 8)); } }
     if (p.escrow) { refund(p); this.save(key, p); } // 上次进图后服务器没有正常结算，退还装备
     this.live.set(key, p); return p;
   }
