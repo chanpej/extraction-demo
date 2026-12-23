@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import './style.css';
+import './ui.css';
 import { ITEMS } from '../sim/items';
 import { HERO_IDS, MONSTER_IDS, type Mode } from '../sim/config';
 import type { Op, S2C } from '../sim/protocol';
@@ -9,6 +10,7 @@ import { initAudio, listen, setHeat, setVolume, sfx } from './audio';
 import { loadAssets, type Assets } from './assets';
 import { Conn } from './conn';
 import { ambientAt } from './gi';
+import { confirmed, holdable } from './guard';
 import { Ears } from './ears';
 import { Fx } from './fx';
 import { $, Hud, show, text } from './hud';
@@ -27,6 +29,10 @@ import { ViewModel } from './viewmodel';
 
 /** 集成显卡：从较低的画质起步，并减少贴图过滤 */
 function weakGpu() { const gl = document.createElement('canvas').getContext('webgl2'), e = gl?.getExtension('WEBGL_debug_renderer_info'), n = gl && e ? String(gl.getParameter(e.UNMASKED_RENDERER_WEBGL)) : ''; gl?.getExtension('WEBGL_lose_context')?.loseContext(); return /Intel(?!.*Arc)|Radeon\(TM\) Graphics|Vega|Mali|Adreno|SwiftShader|Basic Render/i.test(n); }
+
+const KEYS = [['WASD','移动'],['Shift','疾跑'],['空格','跳跃'],['X','潜行'],['Q','位移'],['E','技能'],['R','大招'],['T','遗物'],['F','搜索'],['Tab','背包'],['M','地图'],['C','契约'],['H','急救包'],['G','镇定剂'],['- =','灵敏度']];
+/** 点一下不会立刻生效的按钮，以及第二次点之前显示的话 */
+const ASK: Record<string, string> = { sellLoot: '再点一次，全部卖掉', respec: '再点一次，重置学识' };
 
 class App {
   private renderer: THREE.WebGLRenderer; private camera = new THREE.PerspectiveCamera(55, 1, 0.05, 700); private stage: Stage; private fx: Fx; private view: ViewModel; private hud = new Hud(); private post: Post; private conn: Conn; private menu = new Menu(); private kit: Kit;
@@ -70,7 +76,7 @@ class App {
       case 'left': u.room = null; u.lobby = null; history.replaceState(null, '', this.link('')); u.render(); return;
       case 'rooms': u.rooms = m; if (!this.match && u.tab === 'net') u.render(); return;
       case 'lobby': u.lobby = m; if (!this.match) u.render(); return;
-      case 'start': this.match?.dispose(); this.watching = false; this.match = new Match(this.kit, m); this.match.onOver = o => { if (this.match!.drill) { this.endMatch(); return; } this.menu.result(o, this.match!.solo, !this.match!.solo && !!u.lobby?.members.some(x => !x.you && x.state === 'alive')); show('result', true); show('hud', false); }; $('tips').classList.toggle('hidden', (u.p?.raids ?? 9) > 3); this.match.onPause = v => { show('pause', v); if (v) { text('pauseT', this.match?.solo ? '已暂停' : '菜单（对局仍在进行）'); $('pauseSet').innerHTML = u.set(); } }; for (const i of ['menu', 'result', 'pause']) show(i, false); show('hud', true); if (Object.assign(window, {}) && import.meta.env.DEV) (window as unknown as Record<string, unknown>).__match = this.match; return;
+      case 'start': this.match?.dispose(); this.watching = false; this.match = new Match(this.kit, m); this.match.onOver = o => { if (this.match!.drill) { this.endMatch(); return; } this.menu.result(o, this.match!.solo, !this.match!.solo && !!u.lobby?.members.some(x => !x.you && x.state === 'alive')); show('result', true); show('hud', false); }; $('tips').classList.toggle('hidden', (u.p?.raids ?? 9) > 3); this.match.onPause = v => { show('pause', v); if (v) { const m = this.match!; text('pauseT', m.solo ? '已暂停' : '对局仍在进行'); $('quitBtn').innerHTML = m.drill ? '<b>离开训练场</b><small>按住 1 秒</small>' : '<b>放弃行动</b><small>按住 1 秒 · 携带的一切都会丢失</small>'; $('pauseKeys').innerHTML = KEYS.map(([k, n]) => `<span>${k.split(' ').map(x => `<kbd class="cap">${x}</kbd>`).join('')}</span><span>${n}</span>`).join(''); $('pauseSet').innerHTML = u.set(); } }; for (const i of ['menu', 'result', 'pause']) show(i, false); show('hud', true); if (Object.assign(window, {}) && import.meta.env.DEV) (window as unknown as Record<string, unknown>).__match = this.match; return;
       default: this.match?.receive(m);
     }
   }
@@ -97,10 +103,11 @@ class App {
     }
   }
   private events() {
+    holdable($('quitBtn'), () => this.act('quit', {}, false)); if (import.meta.env.PROD) addEventListener('beforeunload', e => { if (this.match?.risky) e.preventDefault(); }); for (const k of ['mousedown', 'mouseup'] as const) addEventListener(k, e => { if (e.button > 2) e.preventDefault(); }); // 鼠标侧键不要触发网页后退
     setInterval(() => { if (!this.match && this.menu.tab === 'net' && !this.menu.room && !document.hidden) this.conn.send({ t: 'rooms' }); }, 1500);
     const find = (e: Event) => (e.target as HTMLElement).closest?.<HTMLElement>('[data-act]') ?? null;
-    addEventListener('click', e => { initAudio(); const b = find(e); if (!b || (b as HTMLButtonElement).disabled) return; sfx.click(); this.act(b.dataset.act!, b.dataset, false); });
-    addEventListener('contextmenu', e => { e.preventDefault(); const b = find(e); if (b && !(b as HTMLButtonElement).disabled && ['stash', 'bagItem'].includes(b.dataset.act!)) this.act(b.dataset.act!, b.dataset, true); });
+    addEventListener('click', e => { initAudio(); const b = find(e); if (!b || (b as HTMLButtonElement).disabled || b.dataset.act === 'quit') return; sfx.click(); const ask = ASK[b.dataset.act!]; if (ask && !confirmed(b, ask)) return; this.act(b.dataset.act!, b.dataset, false); });
+    addEventListener('contextmenu', e => { e.preventDefault(); const b = find(e); if (b && !(b as HTMLButtonElement).disabled && ['stash', 'bagItem'].includes(b.dataset.act!) && confirmed(b, b.dataset.act === 'stash' ? '再按一次右键出售' : '再按一次右键丢弃')) this.act(b.dataset.act!, b.dataset, true); });
     addEventListener('submit', e => { e.preventDefault(); const v = $<HTMLInputElement>('joinCode').value.trim(); if (v.length !== 4) this.toast('房间号是 4 位字母或数字'); else this.conn.send({ t: 'join', code: v }); });
     addEventListener('input', e => { const t = e.target as HTMLInputElement, k = t.dataset?.set as keyof Settings | undefined; if (!k) return; let v: string | number | boolean = t.type === 'checkbox' ? t.checked : t.type === 'range' || t.type === 'number' ? Number(t.value) : t.value; if (k === 'sens') { if (!t.value || !(Number(v) > 0)) return; v = Math.min(5, Math.max(0.05, Number(v))); t.closest('label')!.querySelectorAll<HTMLInputElement>('input').forEach(x => { if (x !== t) x.value = String(v); }); } Object.assign(settings, { [k]: v }); saveSettings(); const o = t.parentElement!.querySelector('output'); if (o) o.textContent = k === 'fov' ? `${v}°` : k === 'bob' && !v ? '关' : k === 'fx' || k === 'music' || k === 'bob' ? `${Math.round(Number(v) * 100)}%` : Number(v).toFixed(2); if (k === 'quality') { this.autoQ = this.baseQ; this.dprK = this.baseK; this.gpu = 0; this.applyQuality(); } setVolume(settings.fx, settings.music); });
     addEventListener('keydown', e => { if (this.watching && e.code === 'Escape') { this.watching = false; show('result', true); } });

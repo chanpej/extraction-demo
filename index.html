@@ -21,25 +21,26 @@
   <div id="pending" class="hidden"></div><div id="prompt" class="hidden"></div>
   <div id="casting" class="hidden"><div class="track"><div id="castBar"></div></div></div>
   <div id="extract" class="hidden"><span id="extractT"></span><div class="track"><div id="extractBar"></div></div></div>
-  <div id="health"><div id="augRow"></div><div id="sanity"><svg viewBox="0 0 48 28"><g id="sanEye"><path d="M2 14C12 1 36 1 46 14 36 27 12 27 2 14Z"/><circle cx="24" cy="14" r="7.5"/><path class="slit" d="M24 7C26 11 26 17 24 21 22 17 22 11 24 7Z"/></g></svg><div><div class="track"><div id="barSan"></div></div><small><span id="sanWhy"></span><b id="sanText"></b></small></div></div>
-    <div id="selfMk"></div><div class="hp"><span id="hpText"></span><small id="hpMax"></small></div><div id="bar"><i id="barHp"></i><i id="barArmor"></i><i id="barShield"></i></div><div class="lv"><span id="lvl"></span><div class="track"><div id="xpBar"></div></div></div><div id="bagInfo"></div></div>
-  <div id="ult"><div><span id="ultIco"></span><b id="ultT"></b></div><small id="ultName"></small></div>
-  <div id="right">
-    <div id="magBox"><span id="mag"></span><small id="magMax"></small></div>
-    <div class="skills">
-      <div id="skMed" class="sk sm"><span>🩹</span><b id="skMedT"></b><small>H</small></div><div id="skRelic" class="sk sm"><span id="relicIco">◇</span><b id="skRelicT"></b><small>T</small></div><div id="skTonic" class="sk sm"><span>🧪</span><b id="skTonicT"></b><small>G</small></div>
-      <div id="skAlt" class="sk"><span id="altIco"></span><b id="skAltT"></b><small>右键 <u id="altName"></u></small></div><div id="skShift" class="sk"><span id="shiftIco"></span><b id="skShiftT"></b><small>Q <u id="shiftName"></u></small></div><div id="skSkill" class="sk"><span id="skillIco"></span><b id="skSkillT"></b><small>E <u id="skillName"></u></small></div>
-    </div>
+  <div id="health"><div id="augRow"></div><div id="selfMk"></div>
+    <div class="vit"><div id="medal"><span id="heroIco"></span><b id="lvl"></b></div><div>
+      <div class="hp"><span id="hpText"></span><small id="hpMax"></small></div><div id="bar"><i id="barLag"></i><i id="barHp"></i><i id="barArmor"></i><i id="barShield"></i></div>
+      <div id="sanity"><svg viewBox="0 0 48 28"><g id="sanEye"><path d="M2 14C12 1 36 1 46 14 36 27 12 27 2 14Z"/><circle cx="24" cy="14" r="7.5"/><path class="slit" d="M24 7C26 11 26 17 24 21 22 17 22 11 24 7Z"/></g></svg><div><div class="track"><div id="barSan"></div></div><small><span id="sanWhy"></span><b id="sanText"></b></small></div></div>
+    </div></div></div>
+  <div id="dock">
+    <div class="belt"><div id="skMed" class="sk sm"><div class="gem"><span>🩹</span><b id="skMedT"></b></div><u class="n" id="skMedN"></u><kbd class="cap">H</kbd><small>急救包</small></div><div id="skTonic" class="sk sm"><div class="gem"><span>🧪</span><b id="skTonicT"></b></div><u class="n" id="skTonicN"></u><kbd class="cap">G</kbd><small>镇定剂</small></div><div id="skRelic" class="sk sm"><div class="gem"><i></i><span id="relicIco">◇</span><b id="skRelicT"></b></div><u class="n" id="skRelicN"></u><kbd class="cap">T</kbd><small>遗物</small></div></div>
+    <div class="skills"><div id="skAlt" class="sk"><div class="gem"><span id="altIco"></span><b id="skAltT"></b></div><u class="n" id="skAltN"></u><kbd class="cap"><svg viewBox="0 0 14 18"><rect x="1" y="1" width="12" height="16" rx="6" fill="none" stroke="#2a1a08" stroke-width="1.6"/><path d="M7 1.4h.4a5 5 0 0 1 5 5V8H7z" fill="#c0301c"/><path d="M7 1v7M1 8h12" stroke="#2a1a08" stroke-width="1.2"/></svg></kbd><small id="altName"></small></div><div id="skShift" class="sk"><div class="gem"><span id="shiftIco"></span><b id="skShiftT"></b></div><u class="n" id="skShiftN"></u><kbd class="cap">Q</kbd><small id="shiftName"></small></div><div id="skSkill" class="sk"><div class="gem"><span id="skillIco"></span><b id="skSkillT"></b></div><u class="n" id="skSkillN"></u><kbd class="cap">E</kbd><small id="skillName"></small></div></div>
+    <div id="ult"><div class="gem"><span id="ultIco"></span><b id="ultT"></b></div><kbd class="cap">R</kbd><small id="ultName"></small></div>
   </div>
+  <div id="pack"><div id="magBox"><span id="mag"></span><small id="magMax"></small></div><div id="bagInfo"></div></div>
 </div>
 
 <div id="panel" class="hidden">
-  <div class="col" id="boxCol"><h3 id="boxName"></h3><div id="boxItems" class="grid"></div><button data-act="takeAll">[F] 全部取走</button></div>
+  <div class="col" id="boxCol"><h3 id="boxName"></h3><div id="boxItems" class="grid"></div><button class="gold" data-act="takeAll"><kbd class="cap">F</kbd>全部取走</button></div>
   <div class="col"><div id="gearRow"></div><h3 id="bagName"></h3><div id="bagItems" class="grid"></div></div>
-  <footer><span>左键：拿取 / 装备 / 使用　右键：丢弃　◉ 表示每分钟流失的理智</span><button data-act="closeBag">[Tab] 合上</button></footer>
+  <footer><span><b>左键</b>拿取 / 装备 / 使用</span><span><b>右键两次</b>丢弃</span><span>◉ 每分钟流失的理智</span><button data-act="closeBag"><kbd class="cap">Tab</kbd>合上</button></footer>
 </div>
 <div id="choose" class="hidden"><h2 id="chooseT">缔结契约</h2><div id="cards"></div><button id="reroll" data-act="reroll"></button><p id="chooseTip" class="dim"></p></div>
-<div id="pause" class="screen hidden"><h2 id="pauseT"></h2><button class="main" data-act="resume">继续</button><div id="pauseSet"></div><button data-act="quit">放弃（留下携带的一切）</button></div>
+<div id="pause" class="screen hidden"><div class="pausebox"><div class="acts"><h2 id="pauseT"></h2><button class="main" data-act="resume">继 续</button><div id="pauseKeys"></div><button id="quitBtn" class="danger" data-act="quit"></button></div><div id="pauseSet"></div></div></div>
 <div id="result" class="screen hidden"></div>
 
 <div id="menu" class="hidden">

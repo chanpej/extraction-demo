@@ -40,6 +40,8 @@ export function samples(dot: THREE.Texture) {
   const solid: THREE.Object3D[] = [], glow: THREE.Object3D[] = [wallMesh(true), inkMesh(1), ...rims()]; for (const k of [0, 1, 2, 3, 4] as const) glow.push(new OrbView(k, dot).root); solid.push(eyeMesh({ value: 0 }), new Tentacles(ring(2, 1, 1, 0.1), 0x9088b8, 1.6, 0.5).mesh, new Tentacles(ring(2, 1, 1, 0.1), 0x9088b8, 1.2, 0.5).mesh);
   for (const [t, k] of [[0, 0], [1, 0], [2, 0], [0, 1], [3, 2]] as const) solid.push(lootModel(t, k).mesh); return { solid, glow };
 }
+/** 选卡界面弹出后的冷静期（毫秒） */
+const DEAL = 480;
 /** 一局的客户端：本地预测自己，插值显示别人，其余一切以服务器为准 */
 export class Match {
   readonly f: Fighter; private pre: Predictor; private taps = new InputBuffer(); private me: SelfState | null = null; private phase: 'count' | 'play' | 'over' = 'count'; private agents = new Map<number, AgentInfo>(); private units = new Map<number, Unit>(); private boxes: CBox[] = []; private spare: { o: THREE.Object3D; from: THREE.Object3D }[] = [];
@@ -58,7 +60,7 @@ export class Match {
     this.input(); this.lock(); k.hud.heartbeat = sfx.beat;
   }
   get solo() { return this.s.solo; }
-  get drill() { return this.s.drill; }
+  get drill() { return this.s.drill; } /** 现在关掉网页会丢东西 */ get risky() { return !this.s.drill && this.phase !== 'over' && !!this.me; }
   get sanity() { return this.me?.san ?? 100; }
   private get hero() { return this.s.hero; }
   private get melee() { return HEROES[this.s.hero].melee; }
@@ -186,9 +188,10 @@ export class Match {
   takeAll() { this.box?.items.forEach(i => this.send({ t: 'take', u: i[0] })); }
   bagItem(u: number, toss: boolean) { const it = this.bag.find(i => i[0] === u); if (!it) return; if (toss || (this.box && ITEMS[it[1]].kind === 'loot')) this.send({ t: 'drop', u }); else if (ITEMS[it[1]].kind === 'loot') this.k.hud.note('右键可以丢弃'); else this.send({ t: 'use', u }); }
   take(u: number) { this.send({ t: 'take', u }); }
-  choose(v: boolean) { if (v && !this.aug?.pending) v = false; const was = this.choosing; this.choosing = v; this.k.hud.choices(v ? this.aug : null, this.s.solo, this.hero); if (this.s.solo) { this.send({ t: 'pause', on: v || this.paused }); if (v) { this.release(); if (this.locked) document.exitPointerLock(); } else if (was && this.phase === 'play' && !this.paused) this.lock(); } }
-  pick(i: number) { if (!this.choosing) return; this.send({ t: 'pick', i }); if ((this.aug?.pending ?? 0) <= 1) this.choose(false); }
-  reroll() { if (this.choosing) this.send({ t: 'reroll' }); }
+  private deal(v: boolean) { this.k.hud.choices(v ? this.aug : null, this.s.solo, this.hero); if (!v) return; const t = (this.dealT = performance.now() + DEAL); setTimeout(() => { if (this.dealT <= t) this.k.hud.dealt(); }, DEAL); }
+  choose(v: boolean) { if (v && !this.aug?.pending) v = false; const was = this.choosing; this.choosing = v; this.deal(v); if (this.s.solo) { this.send({ t: 'pause', on: v || this.paused }); if (v) { this.release(); if (this.locked) document.exitPointerLock(); } else if (was && this.phase === 'play' && !this.paused) this.lock(); } }
+  pick(i: number) { if (!this.choosing || this.dealT > performance.now()) return; this.dealT = performance.now() + DEAL; this.send({ t: 'pick', i }); if ((this.aug?.pending ?? 0) <= 1) this.choose(false); }
+  reroll() { if (this.choosing && this.dealT <= performance.now()) this.send({ t: 'reroll' }); }
   pause(v: boolean) { if (v === this.paused || (v && this.phase === 'over')) return; this.paused = v; if (v) this.release(); if (this.s.solo) this.send({ t: 'pause', on: v || this.choosing }); this.onPause(v); if (v) { if (this.locked) document.exitPointerLock(); } else if (this.phase === 'play' && !this.choosing) this.lock(); }
 
   // ---------- 输入 ----------
@@ -201,22 +204,27 @@ export class Match {
     const o = { signal: this.abort.signal };
     document.addEventListener('pointerlockchange', () => { if (this.locked) this.free = false; else { this.release(); if (this.active) this.pause(true); } }, o); addEventListener('blur', () => { this.release(); if (this.active) this.pause(true); }, o);
     addEventListener('mousemove', e => { if (!this.active || !(this.locked || this.free)) return; const k = 0.0021 * settings.sens; this.yaw -= e.movementX * k; this.pitch = clamp(this.pitch - e.movementY * k, -1.54, 1.54); this.k.view.sway(e.movementX, e.movementY); }, o);
-    this.k.canvas.addEventListener('mousedown', e => { if (!this.active) return; if (!this.locked) this.lock(); if (e.button === 0) { this.firing = true; this.taps.press(BTN.fire); } if (e.button === 2) this.alt = true; }, o); addEventListener('mouseup', e => { if (e.button === 0) this.firing = false; if (e.button === 2) this.alt = false; }, o); addEventListener('keyup', e => this.keys.delete(e.code), o);
+    this.k.canvas.addEventListener('mousedown', e => { if (!this.active) return; if (!this.locked) this.lock(); if (e.button === 0) { this.firing = true; this.taps.press(BTN.fire); } if (e.button === 2) { this.alt = true; this.k.hud.press('skAlt', this.f.altCd <= 0); } }, o); addEventListener('mouseup', e => { if (e.button === 0) this.firing = false; if (e.button === 2) this.alt = false; }, o); addEventListener('keyup', e => this.keys.delete(e.code), o);
     addEventListener('keydown', e => {
       if (this.phase === 'over') return; if (['Tab', 'Space', 'KeyF', 'AltLeft'].includes(e.code)) e.preventDefault(); if (e.repeat) return; const c = e.code, digit = ['Digit1', 'Digit2', 'Digit3'].indexOf(c);
       if (this.paused) { if (c === 'Escape') this.pause(false); return; }
-      if (this.choosing) { if (digit >= 0) { this.pick(digit); return; } if (c === 'KeyR') { this.reroll(); return; } if (c === 'KeyC' || c === 'Escape') { this.choose(false); return; } if (this.s.solo) return; }
+      if (this.choosing) { if (digit >= 0) { this.pick(digit); return; } if (c === 'KeyZ') { this.reroll(); return; } if (c === 'KeyC' || c === 'Escape') { this.choose(false); return; } if (this.s.solo) return; }
       if (this.open) { if (c === 'Tab' || c === 'Escape' || c === 'KeyB') this.setOpen(false); else if (c === 'KeyF') this.takeAll(); else if (c === 'KeyH') this.taps.press(BTN.med); else if (c === 'KeyG') this.taps.press(BTN.tonic); return; }
       this.keys.add(c);
       switch (c) {
-        case 'Space': this.taps.press(BTN.jump); break; case 'ShiftLeft': this.sneak = false; break; case 'KeyQ': this.taps.press(BTN.shift); if (this.f.shift <= 0) sfx.deny(); break; case 'KeyE': this.taps.press(BTN.skill); if (this.f.skill <= 0) { sfx.deny(); if (!this.f.mods.skillMax) this.k.hud.note(`技能在 ${GROW.skillAt} 级解锁`, '#e09070'); } break; case 'KeyR': this.taps.press(BTN.ult); if (!this.f.mods.ultOn) this.k.hud.note(`大招在 ${GROW.ultAt} 级解锁`, '#e09070'); if (this.f.ult < 1 || !this.f.mods.ultOn) sfx.deny(); break;
-        case 'KeyH': this.heal('med'); break; case 'KeyG': this.heal('tonic'); break; case 'KeyC': this.choose(true); break; case 'KeyT': if (this.gear.r && RELICS[relicOf(this.gear.r)!].cd) { this.taps.press(BTN.relic); if ((this.me?.rl[0] ?? 0) > 0) sfx.deny(); } else sfx.deny(); break; case 'KeyX': this.sneak = !this.sneak; sfx.sneak(this.sneak); break; case 'KeyM': this.k.hud.toggleMap(); break; case 'Minus': case 'NumpadSubtract': this.sens(-0.05); break; case 'Equal': case 'NumpadAdd': this.sens(0.05); break; case 'KeyF': { const b = this.aimed(); if (b) this.send({ t: 'open', id: b.info.id }); break; } case 'Tab': case 'KeyB': this.setOpen(true); break; case 'Escape': if (this.free) this.pause(true); break;
+        case 'Space': this.taps.press(BTN.jump); break; case 'ShiftLeft': this.sneak = false; break; case 'KeyQ': this.taps.press(BTN.shift); this.k.hud.press('skShift', this.f.shift > 0); if (this.f.shift <= 0) sfx.deny(); break; case 'KeyE': this.taps.press(BTN.skill); this.k.hud.press('skSkill', this.f.skill > 0); if (this.f.skill <= 0) { sfx.deny(); if (!this.f.mods.skillMax) this.k.hud.note(`技能在 ${GROW.skillAt} 级解锁`, '#e09070'); } break; case 'KeyR': this.taps.press(BTN.ult); this.k.hud.press('ult', this.f.ult >= 1 && this.f.mods.ultOn); if (!this.f.mods.ultOn) this.k.hud.note(`大招在 ${GROW.ultAt} 级解锁`, '#e09070'); if (this.f.ult < 1 || !this.f.mods.ultOn) sfx.deny(); break;
+        case 'KeyH': this.heal('med'); break; case 'KeyG': this.heal('tonic'); break; case 'KeyC': this.choose(true); break; case 'KeyT': this.k.hud.press('skRelic', !!this.gear.r && !(this.me && this.me.rl[0] > 0)); if (this.gear.r && RELICS[relicOf(this.gear.r)!].cd === 1) { this.relicT = 0.001; this.k.hud.note('这件遗物只能用一次：按住 T 使用', '#d8b8ff'); } else if (this.gear.r && RELICS[relicOf(this.gear.r)!].cd) { this.taps.press(BTN.relic); if ((this.me?.rl[0] ?? 0) > 0) sfx.deny(); } else sfx.deny(); break; case 'KeyX': this.sneak = !this.sneak; sfx.sneak(this.sneak); break; case 'KeyM': this.k.hud.toggleMap(); break; case 'Minus': case 'NumpadSubtract': this.sens(-0.05); break; case 'Equal': case 'NumpadAdd': this.sens(0.05); break; case 'KeyF': { const b = this.aimed(); if (b) this.send({ t: 'open', id: b.info.id }); break; } case 'Tab': case 'KeyB': this.setOpen(true); break; case 'Escape': if (this.free) this.pause(true); break;
       }
     }, o);
   }
   /** 对局中直接调灵敏度，立刻生效 */
   private sens(d: number) { settings.sens = clamp(Math.round((settings.sens + d) * 100) / 100, 0.05, 5); saveSettings(); this.k.hud.word(`灵敏度 ${settings.sens.toFixed(2)}`, '#f0e6cc'); }
-  private heal(k: 'med' | 'tonic') { if (this.bag.some(i => ITEMS[i[1]].kind === k)) this.taps.press(BTN[k]); else { sfx.deny(); this.k.hud.note(k === 'med' ? '没有急救包了' : '没有镇定剂了', '#e09070'); } }
+  /** 一次性遗物要按住才会用掉，避免按大招时蹭到 */
+  private relicT = 0;
+  private charge(dt: number) { if (!this.relicT) return; if (!this.keys.has('KeyT')) this.relicT = 0; else if ((this.relicT += dt) >= 0.55) { this.relicT = 0; this.taps.press(BTN.relic); } this.k.hud.hold(this.relicT / 0.55); }
+  /** 卡片发出后多久才能选 */
+  private dealT = 0;
+  private heal(k: 'med' | 'tonic') { this.k.hud.press(k === 'med' ? 'skMed' : 'skTonic', this.bag.some(i => ITEMS[i[1]].kind === k)); if (this.bag.some(i => ITEMS[i[1]].kind === k)) this.taps.press(BTN[k]); else { sfx.deny(); this.k.hud.note(k === 'med' ? '没有急救包了' : '没有镇定剂了', '#e09070'); } }
   private aimed() { const e = this.f.eye(), d = this.f.forward(); let best: CBox | null = null, bs = 0.4; for (const b of this.boxes) { if (b.info.empty) continue; const v = b.pos.clone().sub(e), l = v.length(); if (l > 2.9) continue; const s = v.dot(d) / l; if (s > bs) { bs = s; best = b; } } return best; }
 
   // ---------- 模拟 ----------
@@ -251,7 +259,7 @@ export class Match {
     } else { this.torch.intensity = 0; const u = this.units.get(this.spect); if (u?.vis) { const fw = new THREE.Vector3(Math.sin(u.yaw), 0, Math.cos(u.yaw)), eye = u.pos.clone().add(new THREE.Vector3(0, 1.9, 0)), w = fw.clone().multiplyScalar(-3.6).setY(0.9), h = stage.world.ray(eye, w.clone().normalize(), 3.8); this.specPos.lerp(eye.clone().addScaledVector(w.normalize(), Math.max(0.4, (h?.t ?? 3.8) - 0.3)), 1 - Math.exp(-7 * dt)); camera.position.copy(this.specPos); camera.lookAt(eye.addScaledVector(fw, 5)); } else this.specPos.copy(camera.position); this.fov(settings.fov, dt); camera.updateMatrixWorld(); }
     if (live && this.phase === 'play' && !this.church && !this.s.drill && Math.hypot(this.f.pos.x, this.f.pos.z + 60) < 27) { this.church = true; hud.banner('圣母沉眠教堂', '里面有东西在呼吸。没有准备好，就别进去', '#d88070'); sfx.whisper(0.5); }
     if ((this.cullT -= dt) <= 0) { this.cullT = 0.25; const c = camera.position; for (const b of this.boxes) { const d = Math.hypot(b.pos.x - c.x, b.pos.z - c.z); b.mesh.visible = d < 46; if (b.beam) b.beam.visible = !b.info.empty && d > 3.2; } }
-    this.k.ears.enabled = settings.ears; this.k.ears.update(vis, this.yaw, s => this.spotted(s)); this.moveUnits(step); this.moveThings(step); if (live && this.phase === 'play' && !frozen) this.haunt(vis, san); fx.update(step, innerHeight); stage.update(vis, camera); if (live) this.drawHud(vis, camera, hud);
+    this.charge(dt); this.k.ears.enabled = settings.ears; this.k.ears.update(vis, this.yaw, s => this.spotted(s)); this.moveUnits(step); this.moveThings(step); if (live && this.phase === 'play' && !frozen) this.haunt(vis, san); fx.update(step, innerHeight); stage.update(vis, camera); if (live) this.drawHud(vis, camera, hud);
   }
   /** 设置里的视野是 16:9 下的水平角度 */
   private fov(h: number, dt: number) { const v = THREE.MathUtils.RAD2DEG * 2 * Math.atan(Math.tan((h * THREE.MathUtils.DEG2RAD) / 2) / (16 / 9)), c = this.k.camera, n = c.fov + (v - c.fov) * (1 - Math.exp(-12 * dt)); if (Math.abs(n - c.fov) > 0.01) { c.fov = n; c.updateProjectionMatrix(); } }
@@ -302,6 +310,6 @@ export class Match {
     if (this.sanity < 25 && Math.sin(this.t * 0.37) > 0.6) { const a = Math.floor(this.t / 9) * 2.4; hud.tag('fake', new THREE.Vector3(p.x + Math.cos(a) * 40, 3, p.z + Math.sin(a) * 40), cam, 'ext', `<i>⚓</i>撤离点 ${'DEFG'[Math.floor(a) % 4]}<br>${30 + (Math.floor(a * 7) % 40)} 米`, true); } // 幻觉：不存在的撤离点
     if ((this.mapT -= dt) <= 0) { this.mapT = 0.05; hud.minimap(this.k.stage.map, p.x, p.z, this.yaw, blips, this.k.stage.world.places); } const b = this.phase === 'play' ? this.aimed() : null, ids = this.bag.map(i => i[1]), value = valueOf(ids), san = this.sanity, objective = this.s.drill ? (this.hero === 'warden' ? `寒光一闪时按右键弹反 · 成功 ${this.score.ok} / ${this.score.n}` : `躲开攻击，抓住破绽 · 被击中 ${this.score.n} 次`) : san < 20 ? '理智将尽！喝镇定剂或回到灯光下' : this.rumor && elapsed < 150 ? `听说${ITEMS[this.rumor.id].name}就藏在附近，去找找看` : !open ? `搜刮遗物，活下去 · 撤离点 ${Math.ceil(MATCH.extractOpen - elapsed)} 秒后开放` : this.left < 150 ? '雾要吞没一切了，立刻撤离！' : value > 3000 ? '收获不小，考虑撤离' : '继续搜刮，或前往撤离点';
     if (this.alt && !this.wasAlt && ((this.hero === 'rivet' && f.altCd > 0) || (this.hero === 'binder' && f.altCd > 0))) sfx.deny(); this.wasAlt = this.alt;
-    hud.update(dt, { me: this.me, f, hero: this.hero, left: this.left, threat: this.threat, ping: this.k.conn.rtt, prompt: this.phase === 'count' ? `${Math.ceil(this.wait)} 秒后开始` : b ? `[F] 搜索 ${b.info.name}` : '', pending: this.choosing ? 0 : this.aug?.pending ?? 0, bag: this.bag, cap: this.cap, objective, open: this.open, relic: this.gear.r, sneak: this.sneak, lv: this.lv, watched: [...this.units.values()].some(u => u.vis && u.mon && u.hold.stalk && u.pos.distanceTo(p) < 34), lit: this.k.stage.world.lit(p.x, p.z), curse: madness(ids) + (this.gear.r ? ITEMS[this.gear.r].mad : 0) }, cam);
+    hud.update(dt, { me: this.me, f, hero: this.hero, left: this.left, threat: this.threat, ping: this.k.conn.rtt, prompt: this.phase === 'count' ? `${Math.ceil(this.wait)} 秒后开始` : b ? `<kbd class="cap">F</kbd>搜索 ${esc(b.info.name)}` : '', pending: this.choosing ? 0 : this.aug?.pending ?? 0, bag: this.bag, cap: this.cap, objective, open: this.open, relic: this.gear.r, sneak: this.sneak, lv: this.lv, watched: [...this.units.values()].some(u => u.vis && u.mon && u.hold.stalk && u.pos.distanceTo(p) < 34), lit: this.k.stage.world.lit(p.x, p.z), curse: madness(ids) + (this.gear.r ? ITEMS[this.gear.r].mad : 0) }, cam);
   }
 }
