@@ -39,3 +39,10 @@ button{border-radius:4px;background:linear-gradient(#3a2c1cb8,#1c140cc8);border-
 
 @media(min-width:1700px){#dock,#pack,.pausebox{zoom:1.22}}@media(max-width:1180px){#dock{gap:12px}.belt,.skills{gap:8px}.gem{width:56px;height:56px}#ult .gem{width:78px;height:78px}#ult .gem span{font-size:31px}}@media(max-width:860px){.pausebox{grid-template-columns:1fr}#pauseKeys{display:none}}
 @media(max-width:1500px){#health{width:clamp(250px,24vw,350px)}#medal{width:68px;height:68px}.vit{gap:11px}}
+
+/* 名字 */
+#who .me{display:flex;align-items:center;gap:10px;padding:5px 12px;border:1px solid #a8895850;border-radius:3px;background:#0c090680}#who .me b{font-size:17px;color:var(--hi)}#who .me i{font-style:normal;font-size:13px;color:var(--dim)}#who .me:hover{border-color:var(--br);background:#5a42265c}#who .me.none{border-color:var(--br);animation:g2 1.4s infinite alternate}#who .me.none i{color:var(--hi)}@keyframes g2{to{box-shadow:0 0 14px #c89a4a80}}
+.iam{display:flex;align-items:center;gap:10px;padding:8px 12px;background:#0c0906a0;border:1px solid var(--line)}.iam span{color:var(--dim);font-size:13px}.iam b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--hi);font-size:17px}.iam button,.mini{padding:3px 10px;font-size:13px;white-space:nowrap}.members li.you{background:#c89a4a1c}.members li>b{white-space:nowrap}
+#nameBox{z-index:12}#nameForm{width:min(460px,94vw);border-color:#a88958;gap:16px}#nameForm h2{font-size:28px;letter-spacing:4px;color:var(--hi)}#nameForm p{margin:0}#nameForm .row{display:flex;gap:10px}#nameIn{flex:1;min-width:0;font-size:22px;text-align:center;color:var(--hi)}#nameNote{min-height:18px;color:var(--dim)}#nameNote.bad{color:#e08060}#nameForm .main{flex:1;font-size:19px}
+.tag.ally b{font-size:15px}
+.members span,.members i{white-space:nowrap}

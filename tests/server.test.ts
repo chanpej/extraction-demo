@@ -9,7 +9,7 @@ import { attachGameServer } from '../server/attach';
 import { isLocal, lanUrls } from '../server/lan';
 import { TAG, holder } from '../server/port';
 import { Store } from '../server/store';
-import { applyOp, beginRaid, endRaid, newProfile, sanitize } from '../src/sim/profile';
+import { NO_NAME, applyOp, beginRaid, cleanName, endRaid, newProfile, sanitize } from '../src/sim/profile';
 import type { C2S, S2C } from '../src/sim/protocol';
 
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -47,6 +47,11 @@ describe('真实连接', () => {
   it('启动前认得出端口上是谁：没人、别的程序、旧版或新版的游戏窗口', async () => {
     const on = async (f: Parameters<typeof createServer>[1]) => { const h = createServer(f as never); await new Promise<void>(r => h.listen(0, '127.0.0.1', r)); const p = (h.address() as AddressInfo).port, x = await holder(p); h.closeAllConnections(); await new Promise(r => h.close(r)); return [x, await holder(p)]; };
     expect(await on((_, r) => { r.end('hi'); })).toEqual([{ k: 'other' }, { k: 'free' }]); expect((await on((_, r) => { r.end('ok'); }))[0]).toEqual({ k: 'game', version: '', lan: false }); expect((await on((_, r) => { r.writeHead(200, { [TAG]: '3.2.1 lan' }).end('ok'); }))[0]).toEqual({ k: 'game', version: '3.2.1', lan: true });
+  });
+  it('起名：去掉看不见的字符、不切坏表情；同房间重名会加序号，改名立刻通知大家', async () => {
+    expect(cleanName('  小\u200b明\n ')).toBe('小明'); expect(cleanName('\u3164\u3164')).toBe(NO_NAME); expect(cleanName('一二三四五六七八九十甲🐙乙')).toBe('一二三四五六七八九十甲🐙');
+    const a = new C(tok('d')), b = new C(tok('e')); await a.until('profile'); await b.until('profile'); a.tx({ t: 'create' }); await a.until('joined'); b.tx({ t: 'join', code: a.got('joined')[0].code }); await b.until('lobby'); const names = () => a.got('lobby').at(-1)!.members.map(m => m.name); await wait(50); expect(names()).toEqual([NO_NAME, `${NO_NAME} 2`]);
+    b.tx({ t: 'op', op: { k: 'name', name: '渡鸦' } }); await wait(60); expect(names()).toEqual([NO_NAME, '渡鸦']); a.tx({ t: 'opts', o: { mode: 'ffa', bots: 9, diff: 0, open: true } }); a.tx({ t: 'start' }); await a.until('start'); const all = a.got('start')[0].agents.map(x => x.name); expect(all).toContain('渡鸦'); expect(new Set(all).size).toBe(all.length); a.ws.close(); b.ws.close(); await wait(50);
   });
   it('快速匹配把两人放进同一房间', async () => { const a = new C(tok('4')), b = new C(tok('5')); await a.until('profile'); await b.until('profile'); a.tx({ t: 'quick' }); await a.until('joined'); b.tx({ t: 'quick' }); await b.until('joined'); expect(a.got('joined')[0].code).toBe(b.got('joined')[0].code); expect(b.got('lobby').at(-1)!.auto).toBeGreaterThan(0); a.ws.close(); b.ws.close(); });
   it('同一账号在别处登录会踢掉旧窗口；刷屏断开；伪造令牌无效', async () => { const a = new C(tok('6')); await a.until('profile'); const b = new C(tok('6')); await b.until('profile'); await wait(50); expect(a.code).toBe(4001); for (let i = 0; i < 700; i++) b.tx({ t: 'ping', c: i }); await wait(200); expect(b.code).toBe(1008); const c = new C('../../etc'); await wait(150); expect(c.got('profile')).toHaveLength(0); c.ws.close(); });

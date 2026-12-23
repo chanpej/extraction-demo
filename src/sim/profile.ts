@@ -12,9 +12,11 @@ export interface Profile {
 }
 export const STASH_MAX = 60, BRING_MAX = 4;
 const emptyLoad = (): Loadout => ({ c: [null, null], armor: null, pack: null, bag: [], r: null });
-export const newProfile = (): Profile => ({ name: '无名调查员', money: 800, stash: ['medkit', 'medkit', 'tonic', 'edge0'], load: emptyLoad(), hero: 'warden', level: 1, xp: 0, talents: {}, raids: 0, wins: 0, kills: 0, best: 0, escrow: null });
+/** 还没起名字的人 */
+export const NO_NAME = '无名调查员', NAME_MAX = 12;
+export const newProfile = (): Profile => ({ name: NO_NAME, money: 800, stash: ['medkit', 'medkit', 'tonic', 'edge0'], load: emptyLoad(), hero: 'warden', level: 1, xp: 0, talents: {}, raids: 0, wins: 0, kills: 0, best: 0, escrow: null });
 export const pointsLeft = (p: Profile) => p.level - 1 - Object.values(p.talents).reduce((a, b) => a + (b ?? 0), 0);
-export const cleanName = (s: unknown) => String(s ?? '').replace(/[\p{C}]/gu, '').trim().slice(0, 12) || '无名调查员';
+export const cleanName = (s: unknown) => [...String(s ?? '').replace(/[\p{C}\u115f\u1160\u2800\u3164\uffa0]/gu, '').replace(/\s+/g, ' ').trim()].slice(0, NAME_MAX).join('').trim() || NO_NAME; // 去掉看不见的字符；按字切，不会把表情切成半个
 
 function store(p: Profile, ids: string[]) { for (const id of ids) { if (p.stash.length < STASH_MAX) p.stash.push(id); else p.money += ITEMS[id].value; } }
 const loadItems = (l: Loadout) => [...l.c.filter(x => x !== null), ...(l.armor ? [l.armor] : []), ...(l.pack ? [l.pack] : []), ...(l.r ? [l.r] : []), ...l.bag];

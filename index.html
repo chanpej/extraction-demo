@@ -48,6 +48,7 @@
   <main id="page"></main>
   <div id="agentCard"></div><div id="go"></div>
 </div>
+<div id="nameBox" class="screen hidden"><form id="nameForm" class="sheet"><h2>你叫什么名字？</h2><p class="dim">房间里、队友头顶和战报上都会显示这个名字</p><div class="row"><input id="nameIn" maxlength="24" placeholder="最多 12 个字" aria-label="你的名字" autocomplete="off" spellcheck="false"><button type="button" data-act="dice" title="随机换一个">🎲 随机</button></div><small id="nameNote"></small><div class="row"><button class="main">就叫这个</button><button type="button" id="nameSkip" data-act="nameSkip"></button></div></form></div>
 <div id="toast" role="status"></div><div id="net" class="hidden" role="status"></div><div id="fps" class="hidden"></div>
 <script type="module" src="/src/client/main.ts"></script>
 </body>

@@ -49,6 +49,8 @@ export class Room {
 
   // ---------- 房间 ----------
   join(m: Member): boolean { if (this.members.length >= MATCH.maxHumans) return false; m.side = [...Array(MATCH.sides).keys()].find(n => this.crew(n) < 2) ?? 0; this.members.push(m); m.send({ t: 'joined', code: this.code, kind: this.kind }); this.lobby(); return true; }
+  /** 房间里显示的名字：和前面的人重名时加上序号 */
+  private call(m: Member) { const n = m.profile.name, k = this.members.slice(0, this.members.indexOf(m)).filter(x => x.profile.name === n).length; return k ? `${n} ${k + 1}` : n; }
   /** 这支小队现在有几名真人 */
   private crew(n: number) { return this.members.filter(m => m.side === n).length; }
   /** 房间列表里显示的内容；单人局、快速匹配和隐藏的房间不列出 */
@@ -61,10 +63,10 @@ export class Room {
   drop(m: Member): boolean { this.paused = false; /* 暂停时断线也要继续计时，否则房间永远不会释放 */ m.online = false; m.send = () => {}; if (m.agent?.alive) { m.offT = MATCH.reconnect; m.agent.queue = []; return true; } this.leave(m); return false; }
   resume(m: Member, send: Member['send']) { m.send = send; m.online = true; send({ t: 'joined', code: this.code, kind: this.kind }); if (m.agent?.alive) { m.agent.ack = m.agent.lastQ += 1000; m.agent.queue = []; this.sendStart(m.agent); if (this.phase === 'play') send({ t: 'go' }); } else this.lobby(); }
   private lobby() {
-    this.members.forEach(m => m.send({ t: 'lobby', playing: this.phase !== 'lobby', opts: this.opts, auto: Math.ceil(this.auto), last: this.last.map(s => ({ ...s, you: m.score === s })), members: this.members.map((x, i): MemberInfo => ({ name: x.profile.name, hero: x.profile.hero, level: x.profile.level, host: i === 0, you: x === m, side: x.side ?? 0, state: x.agent?.state ?? 'lobby' })) }));
+    this.members.forEach(m => m.send({ t: 'lobby', playing: this.phase !== 'lobby', opts: this.opts, auto: Math.ceil(this.auto), last: this.last.map(s => ({ ...s, you: m.score === s })), members: this.members.map((x, i): MemberInfo => ({ name: this.call(x), hero: x.profile.hero, level: x.profile.level, host: i === 0, you: x === m, side: x.side ?? 0, state: x.agent?.state ?? 'lobby' })) }));
   }
   /** 事务所里换了角色或装备后刷新房间列表 */
-  refresh() { if (this.phase === 'lobby') this.lobby(); }
+  refresh(force = false) { if (force || this.phase === 'lobby') this.lobby(); }
   private field(msg: S2C, except?: Agent) { for (const a of this.agents) if (a !== except) a.send(msg); }
   get extractOpen() { return MATCH.time - this.left >= MATCH.extractOpen; }
   get living() { return this.agents.filter(a => a.alive); }
@@ -75,13 +77,13 @@ export class Room {
     const w = this.world; for (const l of w.loot) this.addBox(TIER[l.tier], l.tier, new V(l.x, l.y, l.z), rollLoot(l.tier), 0, l.ry);
     const e = w.extracts; this.extracts = (Math.random() < 0.5 ? [0, 1, 2] : [3, 4, 5]).map(i => ({ ...e[i] }));
     this.drops = MATCH.drops.map((at, i) => { const s = w.dropSites[(i + Math.floor(Math.random() * w.dropSites.length)) % w.dropSites.length]; return { at, eta: 0, x: s.x, z: s.z }; });
-    this.course = 0; this.rest = 2; const total = Math.min(MATCH.maxAgents, this.members.length + (this.drill ? 0 : this.opts.bots)), k = Math.floor(Math.random() * w.spawns.length), names = [...BOT_NAMES].sort(() => Math.random() - 0.5), duo = this.opts.mode === 'duo' ? this.pairs(total) : null, sides = duo ? new Set(duo).size : this.opts.mode === 'coop' ? total - this.members.length + 1 : total, team = (i: number, bot: boolean) => (duo ? duo[i] : this.opts.mode === 'coop' && !bot ? 1 : 10 + i);
+    this.course = 0; this.rest = 2; const total = Math.min(MATCH.maxAgents, this.members.length + (this.drill ? 0 : this.opts.bots)), k = Math.floor(Math.random() * w.spawns.length), names = BOT_NAMES.filter(n => !this.members.some(m => m.profile.name === n)).sort(() => Math.random() - 0.5), duo = this.opts.mode === 'duo' ? this.pairs(total) : null, sides = duo ? new Set(duo).size : this.opts.mode === 'coop' ? total - this.members.length + 1 : total, team = (i: number, bot: boolean) => (duo ? duo[i] : this.opts.mode === 'coop' && !bot ? 1 : 10 + i);
     // 队友出生在一起，其余人沿地图边缘均匀分布
     const spot = new Map<number, number>(), order = w.spawns.map((_, i) => i).sort((a, b) => Math.atan2(w.spawns[a].x, w.spawns[a].z) - Math.atan2(w.spawns[b].x, w.spawns[b].z)); let used = 0;
     const place = (t: number) => { let s = spot.get(t); if (s === undefined) { s = used++; spot.set(t, s); } const p = w.spawns[order[(k + Math.round((s * order.length) / Math.max(1, sides))) % order.length]]; return w.nav.randomNear(p.x, p.z, 0, 2.5) ?? p; };
     this.agents.forEach(a => a.f.dispose()); this.agents = []; w.physics.step(); // 墙体不会动，每局整理一次就够；逐帧步进会占掉大半 CPU
     this.members.forEach((m, i) => {
-      const load = this.drill ? structuredClone(m.profile.load) : beginRaid(m.profile); if (!this.drill) this.onSave(m); const t = team(i, false), p = this.drill ? w.dropSites[0] : place(t), f = new Fighter(w, m.profile.hero), a = new Agent(this.uid++, m.profile.name, t, f, m); m.agent = a; m.score = null;
+      const load = this.drill ? structuredClone(m.profile.load) : beginRaid(m.profile); if (!this.drill) this.onSave(m); const t = team(i, false), p = this.drill ? w.dropSites[0] : place(t), f = new Fighter(w, m.profile.hero), a = new Agent(this.uid++, this.call(m), t, f, m); m.agent = a; m.score = null;
       this.equip(a, load.c, load.armor, load.pack, load.bag, p, load.r); a.jobs = this.drill ? [] : this.pickJobs(); if (this.drill) { a.level = 6; a.pending = 6; this.rebuild(a); a.hp = a.f.mods.hp; } a.phoenix = true; this.agents.push(a);
     });
     this.names = names; this.away = 0; this.kept = null; if (this.mate && this.kind === 'solo') { const boss = this.agents[0]; if (boss) this.addBot(boss.team, w.nav.randomNear(boss.f.pos.x, boss.f.pos.z, 1.5, 3) ?? boss.f.pos, this.mate, boss); } for (let i = this.members.length; i < total; i++) { const t = team(i, true); this.addBot(t, place(t)); }
