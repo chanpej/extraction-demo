@@ -2,6 +2,11 @@ export type Rarity = 0 | 1 | 2 | 3;
 export const RARITY_NAME = ['寻常', '稀有', '诡秘', '禁忌'], RARITY_COLOR = ['#a9a392', '#5fa3c7', '#a874d8', '#e0912f'];
 export type RelicId = 'bell' | 'eye' | 'mask' | 'glass' | 'tide' | 'ember' | 'key' | 'goat';
 export type Kind = 'relic' | 'loot' | 'med' | 'tonic' | 'charm' | 'armor' | 'pack';
+/** 三大类：装备能穿在身上，补给能用掉，财物只能卖钱或拿去升级设施 */
+export type Group = 'gear' | 'use' | 'loot';
+export const GROUP_IDS: Group[] = ['gear', 'use', 'loot'];
+export const GROUPS: Record<Group, { name: string; icon: string }> = { gear: { name: '装备', icon: '🗡️' }, use: { name: '补给', icon: '🩹' }, loot: { name: '财物', icon: '💰' } };
+export const SLOT: Record<Kind, string> = { charm: '护符', armor: '护甲', pack: '背包', relic: '遗物', med: '治疗', tonic: '理智', loot: '财物' };
 export type CharmId = 'edge' | 'cog' | 'heart' | 'mind' | 'wind';
 /** mad：携带时每分钟损失的理智 */
 export interface ItemDef { id: string; name: string; icon: string; size: number; value: number; rarity: Rarity; kind: Kind; weight: number; desc: string; mad: number; power?: number; charm?: CharmId; relic?: RelicId; gain?: string; curse?: string }
@@ -46,4 +51,14 @@ const BOOST = [1, 2.1, 3.6, 5.5];
 export function rollLoot(tier: number, count = 1 + Math.floor(Math.random() * (2 + Math.min(tier, 2)))): string[] {
   const w = list.map(d => d.weight * Math.pow(BOOST[d.rarity], tier)), total = w.reduce((a, b) => a + b, 0);
   return Array.from({ length: count }, () => { let r = Math.random() * total, i = 0; while (i < list.length - 1 && (r -= w[i]) > 0) i++; return list[i].id; });
+}
+export const groupOf = (id: string): Group => { const k = ITEMS[id].kind; return k === 'loot' ? 'loot' : k === 'med' || k === 'tonic' ? 'use' : 'gear'; };
+/** 格子上的一行效果 */
+export const brief = (id: string) => { const d = ITEMS[id]; return d.kind === 'relic' ? (RELICS[d.relic!].cd > 1 ? '按 T 使用' : RELICS[d.relic!].cd ? '按 T · 一次性' : '持续生效') : d.kind === 'pack' ? `+${d.power} 格` : d.kind === 'med' ? '生命 +90' : d.kind === 'tonic' ? '理智 +45' : d.desc.replace('技能与位移冷却', '冷却').replace('最大生命', '生命'); };
+export interface Worn { c: [string | null, string | null]; armor: string | null; pack: string | null; r: string | null }
+/** 和身上穿的比：new 有空位，up 更好，same 差不多，down 更差；不能装备的返回 null */
+export function versus(id: string, w: Worn): { k: 'new' | 'up' | 'same' | 'down'; old: string | null } | null {
+  const d = ITEMS[id]; if (groupOf(id) !== 'gear') return null; if (d.kind === 'relic') return w.r ? { k: 'same', old: w.r } : { k: 'new', old: null };
+  const [a, b] = w.c, old = d.kind === 'armor' ? w.armor : d.kind === 'pack' ? w.pack : !a || !b ? null : ITEMS[a].rarity <= ITEMS[b].rarity ? a : b; if (!old) return { k: 'new', old: null };
+  const s = (x: string) => (d.kind === 'charm' ? ITEMS[x].rarity : ITEMS[x].power!), n = s(id) - s(old); return { k: n > 0 ? 'up' : n < 0 ? 'down' : 'same', old };
 }

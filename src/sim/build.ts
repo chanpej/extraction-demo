@@ -71,25 +71,32 @@ export function offer(owned: ReadonlySet<AugId>, level: number, avoid: readonly 
   if (hero && out.every(i => { const s = augment(i).school; return !s || s === NATIVE[hero]; })) { const x = list.find(({ a }) => a.school && a.school !== NATIVE[hero]); if (x) out[2] = x.a.id; } return out;
 }
 
-// ---------- 天赋（局外永久成长，刻意保持小幅度） ----------
+// ---------- 学识（局外永久成长，刻意保持小幅度） ----------
+export type Branch = '猎杀' | '求生' | '搜刮';
+export const BRANCHES: { id: Branch; icon: string; desc: string }[] = [{ id: '猎杀', icon: '🗡️', desc: '打得更狠' }, { id: '求生', icon: '🕯️', desc: '活得更久' }, { id: '搜刮', icon: '🧳', desc: '赚得更多' }];
+/** 第 1–4 层分别要先在本系更低的层里投入几点 */
+export const TIER_NEED = [0, 3, 6, 9];
 export const TALENTS = [
-  { id: 'atk', branch: '猎杀', name: '熟练手法', desc: '普攻间隔 -2%', max: 3 }, { id: 'ultstart', branch: '猎杀', name: '蓄势待发', desc: '开局大招充能 +10%', max: 3 }, { id: 'skillcd', branch: '猎杀', name: '仪式专精', desc: 'E 技能冷却 -4%', max: 3 },
-  { id: 'hp', branch: '求生', name: '强健体魄', desc: '最大生命 +6', max: 3 }, { id: 'calm', branch: '求生', name: '坚定意志', desc: '理智流失 -6%', max: 3 }, { id: 'shift', branch: '求生', name: '身轻如燕', desc: '位移技能冷却 -5%', max: 3 },
-  { id: 'search', branch: '搜刮', name: '巧手', desc: '搜索速度 +12%', max: 3 }, { id: 'bag', branch: '搜刮', name: '暗袋', desc: '背包 +1 格', max: 3 }, { id: 'extract', branch: '搜刮', name: '熟门熟路', desc: '撤离读秒 -0.5 秒', max: 3 },
+  { id: 'atk', branch: '猎杀', tier: 0, icon: '🔪', name: '熟练手法', desc: '普攻间隔 -2%', max: 3 }, { id: 'ultstart', branch: '猎杀', tier: 0, icon: '🔆', name: '蓄势待发', desc: '开局大招充能 +10%', max: 3 }, { id: 'skillcd', branch: '猎杀', tier: 1, icon: '✨', name: '仪式专精', desc: 'E 技能冷却 -4%', max: 3 }, { id: 'ambush', branch: '猎杀', tier: 1, icon: '🌑', name: '暗处出手', desc: '暗杀伤害 +8%', max: 2 }, { id: 'veteran', branch: '猎杀', tier: 2, icon: '📈', name: '身经百战', desc: '局内经验 +5%', max: 2 }, { id: 'choice', branch: '猎杀', tier: 3, icon: '🎴', name: '老猎人的眼光', desc: '每局多换 1 次契约', max: 1 },
+  { id: 'hp', branch: '求生', tier: 0, icon: '❤️', name: '强健体魄', desc: '最大生命 +6', max: 3 }, { id: 'calm', branch: '求生', tier: 0, icon: '🧘', name: '坚定意志', desc: '理智流失 -6%', max: 3 }, { id: 'shift', branch: '求生', tier: 1, icon: '💨', name: '身轻如燕', desc: '位移技能冷却 -5%', max: 3 }, { id: 'medic', branch: '求生', tier: 1, icon: '🩹', name: '久病成医', desc: '急救包和镇定剂效果 +8%', max: 2 }, { id: 'ward', branch: '求生', tier: 2, icon: '🛡️', name: '及时喘息', desc: '护盾提前 0.4 秒开始恢复', max: 2 }, { id: 'grit', branch: '求生', tier: 3, icon: '🔥', name: '困兽', desc: '每局一次：生命低于 30% 时护盾立刻回满', max: 1 },
+  { id: 'search', branch: '搜刮', tier: 0, icon: '🖐️', name: '巧手', desc: '搜索速度 +12%', max: 3 }, { id: 'bag', branch: '搜刮', tier: 0, icon: '🎒', name: '暗袋', desc: '背包 +1 格', max: 3 }, { id: 'extract', branch: '搜刮', tier: 1, icon: '⚓', name: '熟门熟路', desc: '撤离读秒 -0.5 秒', max: 3 }, { id: 'appraise', branch: '搜刮', tier: 1, icon: '💷', name: '鉴赏眼光', desc: '出售价格 +4%', max: 3 }, { id: 'broker', branch: '搜刮', tier: 2, icon: '📋', name: '讨价还价', desc: '委托赏金 +15%', max: 2 }, { id: 'scent', branch: '搜刮', tier: 3, icon: '👃', name: '寻宝直觉', desc: '小地图上好箱子的显示范围 50 → 80 米', max: 1 },
 ] as const;
 export type TalentId = (typeof TALENTS)[number]['id'];
 export type Talents = Partial<Record<TalentId, number>>;
+/** 本系在更低的层里一共投了几点 */
+export const below = (t: Talents, id: TalentId) => { const me = TALENTS.find(x => x.id === id)!; return TALENTS.reduce((s, x) => s + (x.branch === me.branch && x.tier < me.tier ? (t[x.id] ?? 0) : 0), 0); };
+export const unlocked = (t: Talents, id: TalentId) => below(t, id) >= TIER_NEED[TALENTS.find(x => x.id === id)!.tier];
 export const levelNeed = (level: number) => 250 + level * 120;
 
 // ---------- 汇总：所有加成最后都落到这一张表上 ----------
-export interface Mods { hp: number; shield: number; shieldDelay: number; speed: number; airJumps: number; dmg: number; atk: number; reach: number; shiftCd: number; shiftMax: number; skillCd: number; skillMax: number; ultRate: number; mag: number; ghost: boolean; twin: boolean; bag: number; medTime: number; medHeal: number; search: number; extract: number; calm: number; /** 大招是否已解锁 */ ultOn: boolean; volley: number; charge: number; punchCd: number }
+export interface Mods { hp: number; shield: number; shieldDelay: number; speed: number; airJumps: number; dmg: number; atk: number; reach: number; shiftCd: number; shiftMax: number; skillCd: number; skillMax: number; ultRate: number; mag: number; ghost: boolean; twin: boolean; bag: number; medTime: number; medHeal: number; search: number; extract: number; calm: number; /** 大招是否已解锁 */ ultOn: boolean; volley: number; charge: number; punchCd: number; /** 暗杀伤害与局内经验的倍率 */ sneak: number; xp: number }
 export interface Gear { c: [string | null, string | null]; armor: string | null; pack: string | null; /** 执掌的禁忌遗物 */ r: string | null }
-export function buildMods(hero: HeroId, augs: ReadonlySet<AugId>, t: Talents, gear: Pick<Gear, 'pack' | 'c'>, level = 99): Mods {
+export function buildMods(hero: HeroId, augs: ReadonlySet<AugId>, t: Talents, gear: Pick<Gear, 'pack' | 'c'>, level = 99, /** 职业专精等级 */ mast = 0): Mods {
   const up = level > 50 ? 0 : level - 1;
   const a = HEROES[hero], h = (id: AugId) => augs.has(id), r = (id: TalentId) => t[id] ?? 0, c = (id: CharmId) => gear.c.reduce((s, x) => s + (x && ITEMS[x].charm === id ? CHARMS[id].v[ITEMS[x].rarity] : 0), 0);
   return {
-    hp: a.hp + up * GROW.hp + r('hp') * 6 + c('heart') + (h('titan') ? 120 : 0), shield: h('glass') ? 0 : a.shield + (h('barrier') ? 40 : 0), shieldDelay: PLAYER.shieldDelay - (h('barrier') ? 1.5 : 0), speed: a.speed * (1 + c('wind')) * (h('light') ? 1.1 : 1) * (h('titan') ? 0.92 : 1), airJumps: h('spring') ? 1 : 0,
-    dmg: (1 + c('edge')) * (h('glass') ? 1.6 : 1), atk: (h('rapid') ? 0.85 : 1) * (1 - r('atk') * 0.02), reach: h('reach') ? 1.25 : 1, shiftCd: a.shift.cd * (h('light') ? 0.8 : 1) * (1 - c('cog')) * (1 - r('shift') * 0.05), shiftMax: a.shift.max, skillCd: a.skill.cd * (h('cool') ? 0.7 : 1) * (h('echo') ? 0.85 : 1) * (1 - c('cog')) * (1 - r('skillcd') * 0.04), skillMax: level < GROW.skillAt ? 0 : h('echo') ? 2 : 1,
-    ultRate: h('surge') ? 1.6 : 1, mag: a.mag, ghost: h('ghost') || h('w_shadow'), twin: h('twin'), bag: PLAYER.bag + r('bag') + (h('smuggle') ? 4 : 0) + (gear.pack ? ITEMS[gear.pack].power! : 0), medTime: h('doctor') ? 0.5 : 1, medHeal: h('doctor') ? 1.5 : 1, search: (h('nose') ? 2 : 1) * (1 + r('search') * 0.12), extract: (h('smuggle') ? 0.5 : 1) * (1 - r('extract') * 0.05), ultOn: level >= GROW.ultAt, volley: h('b_whisper') ? 5 : 3, charge: h('r_engine') ? 2 : 1, punchCd: h('r_engine') ? 0.55 : 1, calm: (h('calm') ? 0.55 : 1) * (1 - Math.min(0.7, c('mind'))) * (1 - r('calm') * 0.06),
+    hp: a.hp + up * GROW.hp + r('hp') * 6 + (mast >= 2 ? 5 : 0) + (mast >= 6 ? 5 : 0) + c('heart') + (h('titan') ? 120 : 0), shield: h('glass') ? 0 : a.shield + (h('barrier') ? 40 : 0), shieldDelay: PLAYER.shieldDelay - (h('barrier') ? 1.5 : 0) - r('ward') * 0.4, speed: a.speed * (1 + c('wind')) * (h('light') ? 1.1 : 1) * (h('titan') ? 0.92 : 1), airJumps: h('spring') ? 1 : 0,
+    dmg: (1 + c('edge')) * (h('glass') ? 1.6 : 1), atk: (h('rapid') ? 0.85 : 1) * (1 - r('atk') * 0.02), reach: h('reach') ? 1.25 : 1, shiftCd: a.shift.cd * (h('light') ? 0.8 : 1) * (1 - c('cog')) * (1 - r('shift') * 0.05) * (mast >= 4 ? 0.97 : 1), shiftMax: a.shift.max, skillCd: a.skill.cd * (h('cool') ? 0.7 : 1) * (h('echo') ? 0.85 : 1) * (1 - c('cog')) * (1 - r('skillcd') * 0.04) * (mast >= 7 ? 0.97 : 1), skillMax: level < GROW.skillAt ? 0 : h('echo') ? 2 : 1,
+    ultRate: h('surge') ? 1.6 : 1, mag: a.mag, ghost: h('ghost') || h('w_shadow'), twin: h('twin'), bag: PLAYER.bag + r('bag') + (h('smuggle') ? 4 : 0) + (gear.pack ? ITEMS[gear.pack].power! : 0), medTime: h('doctor') ? 0.5 : 1, medHeal: (h('doctor') ? 1.5 : 1) * (1 + r('medic') * 0.08), sneak: 1 + r('ambush') * 0.08, xp: 1 + r('veteran') * 0.05, search: (h('nose') ? 2 : 1) * (1 + r('search') * 0.12), extract: (h('smuggle') ? 0.5 : 1) * (1 - r('extract') * 0.05), ultOn: level >= GROW.ultAt, volley: h('b_whisper') ? 5 : 3, charge: h('r_engine') ? 2 : 1, punchCd: h('r_engine') ? 0.55 : 1, calm: (h('calm') ? 0.55 : 1) * (1 - Math.min(0.7, c('mind'))) * (1 - r('calm') * 0.06),
   };
 }

@@ -14,7 +14,7 @@ const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 /** 巡逻 → 察觉 →（潜伏者先跟踪，躲开视线再突袭）→ 交战 → 丢失目标后搜寻 */
 export class Monster {
   readonly def: MonsterDef; readonly pos: THREE.Vector3; yaw = Math.random() * 6; hp: number; readonly maxHp: number; state: 'patrol' | 'search' | 'stalk' | 'combat' = 'patrol'; readonly track: { ts: number; p: THREE.Vector3 }[] = [];
-  /** 身上的印记，见 marks.ts */ readonly marks = newMarks(); reactT = 0; dotT = 0; spread = false; earT = 0;
+  /** 身上的印记，见 marks.ts */ readonly marks = newMarks(); reactT = 0; dotT = 0; spread = false; earT = 0; loudAt = -1e9; loudR = 0;
   /** 出手前摇剩余时间；大于 0 时客户端播放蓄力动作 */
   windT = 0; slowT = 0; rootT = 0; stunT = 0; leapT = 0; tiredT = 0; /** 随难度变化：前摇倍率、允许几只近战同时动手 */ wind = 1; pack = 2; slammed = false; slammedBy: Agent | null = null; target = 0;
   private windK: 'claw' | 'pounce' = 'claw'; private leap = new THREE.Vector3(); private pounceCd = 0; private stalkT = 0; private patience = rnd(5, 11); private cryT = rnd(2, 6); private knock = new THREE.Vector3(); private path: P2[] = []; private last = new THREE.Vector3(); private seeT = 0; private lostT = 0; private repath = 0; private wait = Math.random() * 2; private cd = 0.6; private shots = 0; private gap = 0; private visible = false; private senseT = Math.random() * 0.15; private special = 4;

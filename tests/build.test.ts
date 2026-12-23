@@ -56,23 +56,24 @@ describe('搭档', () => {
   it('击杀经验与附近队友分享', () => { const { R, ps: [a, b], dummy } = setup(['warden', 'lantern'], { mode: 'coop', level: 1 }), t = dummy(); b.a.f.teleport(a.a.f.pos.x + 2, 0.02, a.a.f.pos.z); const x = b.a.xp + b.a.level * 1000; R.strike(a.a, t, 1e6); expect(b.a.xp + b.a.level * 1000).toBeGreaterThan(x + 50); });
 });
 describe('声纹', () => {
-  it('听得见的脚步给出方位和远近，但不含坐标；潜行和队友不产生声纹', () => {
+  it('听得见的脚步给出位置；潜行和队友不产生声纹', () => {
     const { room, ps: [a, b] } = setup(['warden', 'rivet']), s = room.world.dropSites[0]; a.a.f.teleport(s.x, 0.02, s.z); b.a.f.teleport(s.x + 9, 0.02, s.z); const walk = (n: number, bits: number) => { a.log.length = 0; for (let i = 0; i < n; i++) { room.handle(b.m, { t: 'cmd', c: cmd(b.a.lastQ + 1, { x: Math.sin(i / 20), z: 1, b: bits, r: room.time }) }); room.tick(); } return a.got('ear').filter(e => e.k === 'step'); };
-    const loud = walk(90, BTN.run); expect(loud.length).toBeGreaterThan(1); const e = loud[0]; expect(Object.keys(e).sort()).toEqual(['a', 'd', 'k', 'm', 's', 't']); expect(e.s).toBe(b.a.id); expect(Math.abs(e.a - Math.PI / 2)).toBeLessThan(0.7); b.a.f.teleport(s.x + 9, 0.02, s.z); for (let i = 0; i < 40; i++) room.tick(); expect(walk(60, BTN.sneak)).toHaveLength(0);
+    const loud = walk(90, BTN.run); expect(loud.length).toBeGreaterThan(1); const e = loud[0]; expect(e.s).toBe(b.a.id); expect(Math.hypot(e.x - s.x - 9, e.z - s.z)).toBeLessThan(4); b.a.f.teleport(s.x + 9, 0.02, s.z); for (let i = 0; i < 40; i++) room.tick(); expect(walk(60, BTN.sneak)).toHaveLength(0);
   });
 });
 describe('声纹指向', () => {
   it('没发现你的怪物也有声纹，方位和距离准确；伪装的街灯不出声', () => {
     const { room, ps: [p] } = setup(['warden']), s = room.world.dropSites[0]; p.a.f.teleport(s.x, 0.02, s.z);
-    for (const [dx, dz] of [[6, 0], [-6, 0], [0, 6], [0, -6]]) { room.monsters.length = 0; const m = new Monster(7000, 'brute', { x: s.x + dx, z: s.z + dz }, { x: s.x + dx, z: s.z + dz }, 0, 1, 1); m.stunT = 9; room.monsters.push(m); p.log.length = 0; for (let i = 0; i < 90; i++) { p.a.invul = 9; room.tick(); } const e = p.got('ear').filter(x => x.s === 7000); expect(e.length).toBeGreaterThan(0); expect(Math.abs(Math.atan2(Math.sin(e[0].a - Math.atan2(dx, dz)), Math.cos(e[0].a - Math.atan2(dx, dz))))).toBeLessThan(0.1); expect(Math.abs(e[0].m - 6)).toBeLessThanOrEqual(1); }
+    for (const [dx, dz] of [[6, 0], [-6, 0], [0, 6], [0, -6]]) { room.monsters.length = 0; const m = new Monster(7000, 'brute', { x: s.x + dx, z: s.z + dz }, { x: s.x + dx, z: s.z + dz }, 0, 1, 1); m.stunT = 9; room.monsters.push(m); p.log.length = 0; for (let i = 0; i < 90; i++) { p.a.invul = 9; room.tick(); } const e = p.got('ear').filter(x => x.s === 7000); expect(e.length).toBeGreaterThan(0); expect(Math.hypot(e[0].x - s.x - dx, e[0].z - s.z - dz)).toBeLessThan(0.6); expect(e[0].h).toBe(0); }
     room.monsters.length = 0; const l = new Monster(7001, 'lure', { x: s.x + 10, z: s.z }, { x: s.x + 10, z: s.z }, 0, 1, 1); l.stunT = 9; room.monsters.push(l); p.log.length = 0; for (let i = 0; i < 90; i++) room.tick(); expect(l.state).toBe('patrol'); expect(p.got('ear').filter(x => x.s === 7001)).toHaveLength(0);
   });
   it('屏幕角度：前方在上、右侧在右、背后在下，转身后跟着转；同方向合成一束', () => {
     const dir = (dx: number, dz: number) => Math.atan2(dx, dz); expect(bearing(0, dir(0, -5))).toBeCloseTo(0); expect(bearing(0, dir(5, 0))).toBeCloseTo(Math.PI / 2); expect(bearing(0, dir(-5, 0))).toBeCloseTo(-Math.PI / 2); expect(Math.abs(bearing(0, dir(0, 5)))).toBeCloseTo(Math.PI); expect(bearing(-Math.PI / 2, dir(5, 0))).toBeCloseTo(0);
-    const e = (a: number, m: number) => ({ s: m, k: 'step' as const, a, to: a, d: 1, m, t: 0, hold: 0, v: 1, ask: 0, seen: false }), c = cluster([e(0, 9), e(0.1, 4), e(2, 7)]); expect(c.map(x => [x.e.m, x.n])).toEqual([[4, 2], [7, 1]]);
-    // 矩形边框：每个方向都落在边上，而且就在那条射线上
-    for (let i = 0; i < 72; i++) { const phi = (i / 72) * Math.PI * 2 - Math.PI, p = along(rim(phi, 400, 220), 400, 220); expect(Math.max(Math.abs(p.x) / 400, Math.abs(p.y) / 220)).toBeCloseTo(1, 3); expect(Math.cos(Math.atan2(p.x, -p.y) - phi)).toBeCloseTo(1, 4); }
-    expect(along(rim(0, 400, 220), 400, 220).ny).toBe(-1); expect(along(rim(Math.PI / 2, 400, 220), 400, 220).nx).toBe(1); expect(along(rim(Math.PI, 400, 220), 400, 220).ny).toBe(1); expect(along(rim(-Math.PI / 2, 400, 220), 400, 220).nx).toBe(-1);
+    const e = (a: number, m: number) => ({ s: m, k: 'step' as const, x: 0, z: 0, tx: 0, tz: 0, h: 0, a, d: 1, m, t: 0, hold: 0, v: 1, ask: 0, seen: false }), c = cluster([e(0, 9), e(0.1, 4), e(2, 7)]); expect(c.map(x => [x.e.m, x.n])).toEqual([[4, 2], [7, 1]]);
+    const tan = 1.2, half = 960, w = 650, h = 320, at = (phi: number) => along(rim(phi, w, h, half, tan), w, h);
+    for (let i = 0; i < 72; i++) { const phi = (i / 72) * Math.PI * 2 - Math.PI, p = at(phi); expect(Math.max(Math.abs(p.x) / w, Math.abs(p.y) / h)).toBeCloseTo(1, 3); if (Math.abs(phi) > 0.01 && Math.abs(phi) < 3.13) expect(Math.sign(p.x)).toBe(Math.sign(phi)); }
+    for (const deg of [-35, -20, 0, 10, 30]) { const phi = (deg * Math.PI) / 180, p = at(phi); expect(p.ny).toBe(-1); expect(p.x).toBeCloseTo((Math.tan(phi) / tan) * half, 3); } // 和它在画面里的那一列对齐
+    expect(at(Math.PI / 2)).toMatchObject({ nx: 1 }); expect(at(Math.PI / 2).y).toBeCloseTo(0); expect(at(-Math.PI / 2).nx).toBe(-1); expect(at(Math.PI).ny).toBe(1); let last = rim(0, w, h, half, tan); for (let d = 1; d < 180; d++) { const n = rim((d * Math.PI) / 180, w, h, half, tan); expect(n).toBeGreaterThan(last); last = n; } // 转身时标记连续移动
   });
 });
 describe('跑步', () => {

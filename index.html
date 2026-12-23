@@ -35,9 +35,9 @@
 </div>
 
 <div id="panel" class="hidden">
-  <div class="col" id="boxCol"><h3 id="boxName"></h3><div id="boxItems" class="grid"></div><button class="gold" data-act="takeAll"><kbd class="cap">F</kbd>全部取走</button></div>
-  <div class="col"><div id="gearRow"></div><h3 id="bagName"></h3><div id="bagItems" class="grid"></div></div>
-  <footer><span><b>左键</b>拿取 / 装备 / 使用</span><span><b>右键两次</b>丢弃</span><span>◉ 每分钟流失的理智</span><button data-act="closeBag"><kbd class="cap">Tab</kbd>合上</button></footer>
+  <div class="col" id="boxCol"><h3><span id="boxName"></span><small id="boxLeft"></small></h3><div id="boxItems" class="zoned"></div><button class="gold" data-act="takeAll"><kbd class="cap">F</kbd>全部取走</button></div>
+  <div class="col"><div id="gearRow"></div><h3 id="bagName"></h3><div id="bagItems" class="zoned"></div></div>
+  <footer><span><b>左键</b>拿取 / 穿上 / 使用</span><span><b>右键两次</b>丢弃</span><span>◉ 每分钟流失的理智</span><button data-act="closeBag"><kbd class="cap">Tab</kbd>合上</button></footer>
 </div>
 <div id="choose" class="hidden"><h2 id="chooseT">缔结契约</h2><div id="cards"></div><button id="reroll" data-act="reroll"></button><p id="chooseTip" class="dim"></p></div>
 <div id="pause" class="screen hidden"><div class="pausebox"><div class="acts"><h2 id="pauseT"></h2><button class="main" data-act="resume">继 续</button><div id="pauseKeys"></div><button id="quitBtn" class="danger" data-act="quit"></button></div><div id="pauseSet"></div></div></div>
@@ -49,6 +49,7 @@
   <div id="agentCard"></div><div id="go"></div>
 </div>
 <div id="nameBox" class="screen hidden"><form id="nameForm" class="sheet"><h2>你叫什么名字？</h2><p class="dim">房间里、队友头顶和战报上都会显示这个名字</p><div class="row"><input id="nameIn" maxlength="24" placeholder="最多 12 个字" aria-label="你的名字" autocomplete="off" spellcheck="false"><button type="button" data-act="dice" title="随机换一个">🎲 随机</button></div><small id="nameNote"></small><div class="row"><button class="main">就叫这个</button><button type="button" id="nameSkip" data-act="nameSkip"></button></div></form></div>
+<div id="tip" class="hidden"></div>
 <div id="toast" role="status"></div><div id="net" class="hidden" role="status"></div><div id="fps" class="hidden"></div>
 <script type="module" src="/src/client/main.ts"></script>
 </body>

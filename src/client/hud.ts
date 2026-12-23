@@ -3,9 +3,11 @@ import { GROW, REACTS, SCHOOLS, SCHOOL_IDS, SET, NATIVE, TIER_NAME, augment, cou
 import { HEROES, HERO_IDS, JOBS, MATCH, SPELL, type HeroId } from '../sim/config';
 import type { Fighter } from '../sim/fighter';
 import { unpackMarks } from '../sim/marks';
-import { ITEMS, RARITY_COLOR, RELICS, relicOf, valueOf } from '../sim/items';
+import { GROUPS, ITEMS, RARITY_COLOR, RELICS, brief, groupOf, relicOf, valueOf } from '../sim/items';
+import { safeRoom, salvage } from '../sim/office';
 import type { Item, JobState, S2C, SelfState } from '../sim/protocol';
 import { HALF } from '../sim/world';
+import { cell, owner, setWorn, wornRow, zones } from './item';
 import { settings } from './settings';
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -14,10 +16,6 @@ export const text = (id: string, v: string) => { const e = $(id); if (e.textCont
 export const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
 export const clock = (s: number) => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
-export const icon = (id: string) => `<span class="emo">${ITEMS[id].icon}</span>`;
-/** 统一的物品格子 */
-export const cell = (id: string, attr = '', extra = '') => { const d = ITEMS[id]; return `<button class="cell k-${d.kind}" style="--c:${RARITY_COLOR[d.rarity]}" ${attr} title="${esc(`${d.name}\n${d.desc}\n占 ${d.size} 格 · 价值 £${d.value}${d.mad ? ` · 每分钟流失 ${d.mad} 理智` : ''}`)}">${icon(id)}<b>${d.name}</b><small>${extra || `£${d.value}`}${d.mad ? `<u>◉${d.mad}</u>` : ''}</small></button>`; };
-
 export interface HudState { me: SelfState | null; f: Fighter; hero: HeroId; left: number; threat: number; ping: number; prompt: string; pending: number; bag: Item[]; cap: number; objective: string; open: boolean; lit: boolean; curse: number; sneak: boolean; watched: boolean; relic: string | null; lv: number }
 interface Num { el: HTMLElement; p: THREE.Vector3; t: number; dx: number }
 export interface Blip { x: number; z: number; c: string; s?: number; edge?: boolean; label?: string; /** 大地图上写在旁边的名字 */ name?: string; /** 撤离点：用专门的徽记画在最上层，note 只在大地图上显示 */ exit?: { open: boolean; note: string } }
@@ -35,7 +33,7 @@ export class Hud {
   private ready(id: string, v: boolean) { const old = this.up.get(id); if (old === v) return; this.up.set(id, v); $(id).classList.toggle('ready', v); if (v && old === false) this.flash(id, 'pop'); }
   toggleMap(v = !this.bigMap) { this.bigMap = v; $('mapBox').classList.toggle('big', v); const c = $<HTMLCanvasElement>('minimap'); c.width = c.height = v ? 900 : 220; }
   note(m: string, c = '#fff') { if (($('notes').firstChild as HTMLElement | null)?.textContent === m) return; const d = document.createElement('div'); d.textContent = m; d.style.color = c; $('notes').prepend(d); setTimeout(() => d.remove(), 3600); while ($('notes').children.length > 5) $('notes').lastChild!.remove(); }
-  loot(id: string) { const d = ITEMS[id]; this.note(`+ ${d.name}`, RARITY_COLOR[d.rarity]); }
+  loot(id: string) { const d = ITEMS[id]; const g = groupOf(id); this.note(`${GROUPS[g].icon} ${d.name}　${g === 'loot' ? `£${d.value}` : `${GROUPS[g].name} · ${brief(id)}`}`, RARITY_COLOR[d.rarity]); }
   banner(m: string, sub = '', c = '#fff', hold = 2.4) { text('bannerT', m); text('bannerS', sub); $('bannerT').style.color = c; $('banner').classList.add('on'); this.bannerT = hold; }
   kill(a: string, b: string, g: string, mine: boolean) { const d = document.createElement('div'); if (mine) d.className = 'mine'; const s = (t: string) => { const e = document.createElement('span'); e.textContent = t; return e; }; if (a) { d.append(s(a)); const w = document.createElement('i'); w.textContent = HERO_IDS.includes(g as HeroId) ? HEROES[g as HeroId].prim.icon : '⚔️'; d.append(w); } d.append(s(b)); $('feed').prepend(d); setTimeout(() => d.remove(), 6000); while ($('feed').children.length > 5) $('feed').lastChild!.remove(); }
   hit(k: number) { this.hitT = 0.18; $('hitmark').className = ['', 'head', 'kill', 'block'][k] ?? ''; }
@@ -72,10 +70,13 @@ export class Hud {
     show('choose', !!m); if (!m) return; const wake = m.choices.every(i => augment(i).hero); text('chooseT', wake ? '觉醒' : '缔结契约'); $('choose').classList.toggle('live', !solo); $('cards').innerHTML = m.choices.map((id, i) => { const a = augment(id); return `<button class="aug ${a.tier}" data-act="pick" data-i="${i}" style="${a.school ? `--s:${hex(SCHOOLS[a.school].color)}` : ''}"><em>${a.hero ? '觉醒' : TIER_NAME[a.tier]}</em><span class="big">${a.icon}</span><b>${a.name}</b><p>${a.desc}</p>${this.synergy(id, m.own, hero)}<kbd class="cap">${i + 1}</kbd></button>`; }).join(''); $('choose').classList.add('wait'); const b = $<HTMLButtonElement>('reroll'); show('reroll', !wake); b.disabled = m.rerolls <= 0; b.innerHTML = `<kbd class="cap">Z</kbd>换一批（剩 ${m.rerolls} 次）`; text('chooseTip', wake ? '第一份契约决定这一局的打法 · 按 1 / 2 / 3 或点击选择' : solo ? '时间静止了 · 按 1 / 2 / 3 或点击选择' : '对局仍在进行！按 1 / 2 / 3 选择，C 收起');
   }
   bag(s: { gear: Gear; bag: Item[]; cap: number; armor: number; box: { name: string; items: Item[]; hidden: number } | null; open: boolean }) {
-    show('panel', s.open); if (!s.open) return; const b = s.box; show('boxCol', !!b);
-    if (b) { text('boxName', b.name); $('boxItems').innerHTML = b.items.map(i => cell(i[1], `data-act="take" data-u="${i[0]}"`)).join('') + Array(b.hidden).fill('<div class="cell unk"><span class="emo">❔</span><b>搜索中…</b><small></small></div>').join('') || '<p class="dim">已经搜空了</p>'; }
-    const slot = (id: string | null, name: string) => `<div class="slot"><label>${name}</label>${id ? cell(id, 'disabled') : '<div class="cell none"><small>空</small></div>'}</div>`; $('gearRow').innerHTML = slot(s.gear.c[0], '护符') + slot(s.gear.c[1], '护符') + slot(s.gear.r, '遗物 [T]') + slot(s.gear.armor, '护甲') + slot(s.gear.pack, '背包');
-    text('bagName', `背包 ${s.bag.reduce((a, i) => a + ITEMS[i[1]].size, 0)} / ${s.cap} 格 · £${valueOf(s.bag.map(i => i[1]))}`); $('bagItems').innerHTML = s.bag.map(i => cell(i[1], `data-act="bagItem" data-u="${i[0]}"`, i[2] === undefined ? '' : `耐久 ${i[2]}`)).join('') || '<p class="dim">背包是空的</p>';
+    setWorn(s.gear); show('panel', s.open); if (!s.open) return; const b = s.box, ids = s.bag.map(i => i[1]), used = ids.reduce((a, i) => a + ITEMS[i].size, 0), p = owner(), safe = salvage(p ? safeRoom(p) : 0, ids); show('boxCol', !!b);
+    if (b) { text('boxName', b.name); text('boxLeft', b.hidden ? `正在翻找，还有 ${b.hidden} 件…` : b.items.length ? '已经翻完' : '已经搜空了'); $('boxItems').innerHTML = zones(b.items.map(i => ({ id: i[1], html: cell(i[1], { vs: true, dur: i[2], attr: `data-act="take" data-u="${i[0]}"`, hint: '点击拿走' }) })), { gear: '能穿戴，有空位会直接穿上', use: '能使用', loot: '不能装备，卖钱用' }, { always: true, empty: { gear: '—', use: '—', loot: '—' } }); }
+    $('gearRow').innerHTML = wornRow(s.gear, () => ({ attr: 'disabled' }), s.gear.armor ? Math.round(s.armor) : undefined);
+    $('bagName').innerHTML = `背包 <small>${used} / ${s.cap} 格</small><span class="cap2"><div class="track ${used >= s.cap ? 'hot' : ''}"><div style="width:${Math.min(100, (used / s.cap) * 100)}%"></div></div></span><small>共 £${valueOf(ids).toLocaleString()}</small>`;
+    // 一样的东西叠成一格；有耐久的护甲、保险匣会保住的单独放
+    const piles = new Map<string, { i: Item; n: number; keep: boolean }>(); for (const i of s.bag) { const k = safe.indexOf(i[1]), keep = k >= 0; if (keep) safe.splice(k, 1); const key = i[2] === undefined ? i[1] + keep : String(i[0]), old = piles.get(key); if (old) old.n++; else piles.set(key, { i, n: 1, keep }); }
+    $('bagItems').innerHTML = zones([...piles.values()].map(({ i, n, keep }) => { const g = groupOf(i[1]); return { id: i[1], n, html: cell(i[1], { n, vs: true, dur: i[2], cls: keep ? 'kept' : '', attr: `data-act="bagItem" data-u="${i[0]}"`, hint: `${g === 'gear' ? '左键换上' : g === 'use' ? '左键使用' : b ? '左键放回箱子' : keep ? '保险匣会保住它' : '带出去卖钱'} · 右键按两次丢弃` }) }; }), { gear: '左键换上', use: '左键使用', loot: '不能装备，活着带出去' }, { always: true, empty: { gear: '没有多余的装备', use: '没有补给', loot: '还没有财物' } });
   }
 
   minimap(src: HTMLCanvasElement, x: number, z: number, yaw: number, blips: Blip[], places: readonly { n: string; x: number; z: number }[]) {

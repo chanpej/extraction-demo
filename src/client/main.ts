@@ -2,6 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import './style.css';
 import './ui.css';
+import './item.css';
 import { ITEMS } from '../sim/items';
 import { HERO_IDS, MONSTER_IDS, type Mode } from '../sim/config';
 import type { Op, S2C } from '../sim/protocol';
@@ -17,6 +18,7 @@ import { $, Hud, show, text } from './hud';
 import { Match, samples, type Kit } from './match';
 import { Menu, atHome, type Tab } from './menu';
 import { NameBox } from './name';
+import { setOwner, setWorn, watchTips } from './item';
 import { setDetail } from './kit';
 import { setLoot } from './loot';
 import { lodReady } from './lod';
@@ -72,7 +74,7 @@ class App {
     const u = this.menu;
     switch (m.t) {
       case 'error': this.toast(m.m); sfx.deny(); return;
-      case 'profile': { const first = !u.p; u.p = m.p; this.setHero(); if (first) { this.toMenu(); $('loading').classList.add('done'); performance.mark('ready'); setTimeout(() => $('loading').remove(), 700); if (this.joinCode && !this.match) { const code = this.joinCode; this.joinCode = null; this.recall(''); this.names.first(m.p.name, () => this.conn.send({ t: 'join', code })); } } u.render(); return; }
+      case 'profile': { const first = !u.p; u.p = m.p; setOwner(m.p); if (!this.match) setWorn(m.p.load); this.setHero(); if (first) { this.toMenu(); $('loading').classList.add('done'); performance.mark('ready'); setTimeout(() => $('loading').remove(), 700); if (this.joinCode && !this.match) { const code = this.joinCode; this.joinCode = null; this.recall(''); this.names.first(m.p.name, () => this.conn.send({ t: 'join', code })); } } u.render(); return; }
       case 'joined': u.room = m.kind === 'solo' ? null : { code: m.code, kind: m.kind }; u.lobby = null; u.tab = m.kind === 'solo' ? 'play' : 'net'; if (m.kind !== 'solo') this.conn.send({ t: 'rooms' }); if (m.kind !== 'solo') { history.replaceState(null, '', this.link(m.code)); this.recall(m.code); } return;
       case 'left': this.recall(''); u.room = null; u.lobby = null; history.replaceState(null, '', this.link('')); u.render(); return;
       case 'rooms': u.rooms = m; if (!this.match && u.tab === 'net') u.render(); return;
@@ -85,7 +87,7 @@ class App {
   private recall(code?: string) { try { if (code) sessionStorage.setItem('fog-harbor-room', code); else if (code === '') sessionStorage.removeItem('fog-harbor-room'); return sessionStorage.getItem('fog-harbor-room'); } catch { return null; } }
   private link(code: string) { const q = new URLSearchParams(location.search); if (code && !atHome()) q.set('room', code); /* 主机的地址栏是 localhost，带上房间号会被误当成邀请链接 */ else q.delete('room'); const s = q.toString(); return location.pathname + (s ? `?${s}` : ''); }
   private toMenu() { for (const i of ['hud', 'result', 'pause', 'panel', 'choose']) show(i, false); show('menu', true); this.menu.render(); setHeat(0); }
-  private endMatch() { this.match?.dispose(); this.match = null; this.watching = false; this.toMenu(); }
+  private endMatch() { this.match?.dispose(); this.match = null; this.watching = false; if (this.menu.p) setWorn(this.menu.p.load); this.toMenu(); }
 
   // ---------- 界面事件 ----------
   /** 用局域网地址打开时没有剪贴板接口，退回到旧办法 */
@@ -100,13 +102,15 @@ class App {
       case 'solo': c.send({ t: 'solo', diff: u.diff, mate: u.mate || null }); break; case 'mate': u.setMate(i as never); u.render(); break; case 'drill': c.send({ t: 'solo', diff: u.diff, drill: true }); break; case 'quick': this.names.first(u.p?.name, () => c.send({ t: 'quick' })); break; case 'create': this.names.first(u.p?.name, () => c.send({ t: 'create' })); break; case 'leave': c.send({ t: 'leave' }); break; case 'start': c.send({ t: 'start' }); break; case 'mode': this.opts({ mode: i as Mode }); break; case 'bots': this.opts({ bots: n }); break; case 'rdiff': this.opts({ diff: n }); break;
       case 'copy': { const url = u.invites()[0]; if (url) this.copy(url, `已复制 ${url}`); else { c.send({ t: 'rooms' }); this.toast(!u.rooms ? '还在获取地址，请再点一次' : u.rooms.open ? '没找到这台电脑的局域网地址，请检查 Wi-Fi 或网线是否连好' : '现在连着的服务器只允许本机进入，多半是旧窗口还开着。请关掉所有黑色窗口，重新双击 start-game.cmd'); sfx.deny(); } break; }
       case 'rename': this.names.open(u.p?.name); break; case 'dice': this.names.dice(); break; case 'nameSkip': this.names.skip(); break;
-      case 'stash': if (right) { sfx.pick(); this.op({ k: 'sell', i: n }); } else if (u.p && ITEMS[u.p.stash[n]]?.kind === 'loot') this.toast('这件物品只能出售（右键）'); else this.op({ k: 'equip', i: n }); break;
+      case 'stash': if (right) { sfx.pick(); this.op({ k: 'sell', i: n }); } else if (u.p && ITEMS[u.p.stash[n]]?.kind === 'loot') { this.toast('财物不能装备，只能卖钱或升级设施'); sfx.deny(); } else this.op({ k: 'equip', i: n }); break;
+      case 'auto': sfx.pick(); this.op({ k: 'auto' }); break; case 'strip': this.op({ k: 'strip' }); break; case 'build': sfx.level(); this.op({ k: 'build', id: i as never }); break; case 'craft': sfx.level(); this.op({ k: 'craft', id: i }); break; case 'deal': sfx.pick(); this.op({ k: 'deal', i: n }); break; case 'claim': sfx.rare(); this.op({ k: 'claim', id: i as never }); break;
       case 'sellLoot': sfx.rare(); this.op({ k: 'sellLoot' }); break; case 'unequip': this.op({ k: 'unequip', slot: d.slot as never, i: n }); break; case 'buy': sfx.pick(); this.op({ k: 'buy', id: i }); break; case 'talent': sfx.level(); this.op({ k: 'talent', id: i as never }); break; case 'respec': this.op({ k: 'respec' }); break;
       case 'take': m?.take(Number(d.u)); break; case 'takeAll': m?.takeAll(); break; case 'bagItem': m?.bagItem(Number(d.u), right); break; case 'closeBag': m?.setOpen(false); break; case 'pick': m?.pick(n); break; case 'reroll': m?.reroll(); break; case 'resume': m?.pause(false); break; case 'quit': { const drill = m?.drill; m?.pause(false); c.send({ t: drill ? 'leave' : 'quit' }); break; }
       case 'back': { const solo = m?.solo; this.endMatch(); if (solo) c.send({ t: 'leave' }); break; } case 'again': this.endMatch(); c.send({ t: 'solo', diff: u.diff, mate: u.mate || null }); break; case 'watch': this.watching = true; show('result', false); this.toast('观战中 · 按 Esc 返回'); break;
     }
   }
   private events() {
+    watchTips();
     holdable($('quitBtn'), () => this.act('quit', {}, false)); if (import.meta.env.PROD) addEventListener('beforeunload', e => { if (this.match?.risky) e.preventDefault(); }); for (const k of ['mousedown', 'mouseup'] as const) addEventListener(k, e => { if (e.button > 2) e.preventDefault(); }); // 鼠标侧键不要触发网页后退
     setInterval(() => { if (!this.match && this.menu.tab === 'net' && !this.menu.room && !document.hidden) this.conn.send({ t: 'rooms' }); }, 1500);
     const find = (e: Event) => (e.target as HTMLElement).closest?.<HTMLElement>('[data-act]') ?? null;

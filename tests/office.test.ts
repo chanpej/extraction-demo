@@ -1,0 +1,41 @@
+import RAPIER from '@dimforge/rapier3d-compat';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { TALENTS, TIER_NEED, buildMods, unlocked } from '../src/sim/build';
+import { ITEMS, groupOf, versus } from '../src/sim/items';
+import { FACS, FAC_IDS, GOAL_IDS, GOALS, RECIPES, deals, master, masterNeed, salvage, sellPrice, spare, stashMax, wanted } from '../src/sim/office';
+import { applyOp, beginRaid, endRaid, newProfile, pointsLeft, sanitize, type Profile } from '../src/sim/profile';
+import { Room, type Member } from '../src/sim/room';
+import type { S2C } from '../src/sim/protocol';
+
+beforeAll(async () => { await RAPIER.init(); });
+const rich = (stash: string[] = [], money = 1e5): Profile => ({ ...newProfile(), stash, money });
+const result = (o = {}) => ({ win: true, kills: 0, mons: 0, gear: { c: [null, null] as [null, null], armor: null, pack: null, r: null }, bag: [] as string[], time: 100, ...o });
+
+describe('物品三大类', () => {
+  it('能装备的都属于装备，财物不能装备', () => { for (const id of Object.keys(ITEMS)) { const g = groupOf(id), p = rich([id]); const e = applyOp(p, { k: 'equip', i: 0 }); if (g === 'loot') { expect(e).toBeTruthy(); expect(p.stash).toEqual([id]); } else { expect(e, id).toBeNull(); expect(p.stash).toEqual([]); } expect(!!versus(id, { c: [null, null], armor: null, pack: null, r: null }), id).toBe(g === 'gear'); } });
+  it('和身上的比较：空位、更好、更差', () => { const w = { c: ['edge1', 'cog2'] as [string, string], armor: 'armor2', pack: null, r: null }; expect(versus('edge2', w)).toEqual({ k: 'up', old: 'edge1' }); expect(versus('edge0', w)?.k).toBe('down'); expect(versus('armor1', w)?.k).toBe('down'); expect(versus('pack1', w)?.k).toBe('new'); expect(versus('gear', w)).toBeNull(); });
+});
+describe('事务所', () => {
+  it('升级扣钱扣材料，不够就不动；升满为止', () => {
+    for (const f of FAC_IDS) { const p = rich(FACS[f].cost.flatMap(c => Object.entries(c.mats).flatMap(([id, n]) => Array<string>(n).fill(id))), FACS[f].cost.reduce((s, c) => s + c.money, 0)); for (let i = 0; i < FACS[f].cost.length; i++) expect(applyOp(p, { k: 'build', id: f }), f).toBeNull(); expect(p.money).toBe(0); expect(p.stash).toEqual([]); expect(applyOp(p, { k: 'build', id: f })).toBeTruthy(); expect(FACS[f].fx).toHaveLength(FACS[f].cost.length + 1); }
+    const q = rich([], 9e9), s = JSON.stringify(q); expect(applyOp(q, { k: 'build', id: 'safe' })).toBeTruthy(); for (const bad of ['toString', 'x', 3]) expect(applyOp(q, { k: 'build', id: bad as never })).toBeTruthy(); expect(JSON.stringify(q)).toBe(s);
+  });
+  it('一键出售会留下升级要用的财物', () => { const p = rich(['gear', 'gear', 'gear', 'gear', 'gear', 'gear', 'tome', 'edge0'], 0), keep = wanted(p); expect(keep.gear).toBe(4); expect(spare(p)).toHaveLength(3); applyOp(p, { k: 'sellLoot' }); expect(p.stash.sort()).toEqual(['edge0', 'gear', 'gear', 'gear', 'gear']); expect(p.money).toBe(45 * 2 + 3200); });
+  it('工坊合成：要够级、要两件、扣钱', () => { const p = rich(['edge0', 'edge0', 'edge0'], 500); expect(applyOp(p, { k: 'craft', id: 'edge1' })).toBeTruthy(); p.fac.forge = 1; expect(applyOp(p, { k: 'craft', id: 'edge1' })).toBeNull(); expect(p.stash.sort()).toEqual(['edge0', 'edge1']); expect(p.money).toBe(300); expect(applyOp(p, { k: 'craft', id: 'edge1' })).toBeTruthy(); for (const r of RECIPES) { expect(ITEMS[r.from].kind).toBe(ITEMS[r.to].kind); expect(ITEMS[r.from].value * 2 + r.money, r.to).toBeGreaterThanOrEqual(ITEMS[r.to].value * 0.9); } }); // 不能靠合成倒卖赚钱
+  it('特供：刷新不变，买过不能再买，行动后换新', () => { const p = rich(); p.fac.market = 4; const d = deals(p); expect(d).toHaveLength(5); expect(new Set(d.map(x => x.id)).size).toBe(5); expect(deals(p)).toEqual(d); for (const x of d) expect(x.price).toBeGreaterThan(ITEMS[x.id].value); expect(applyOp(p, { k: 'deal', i: 1 })).toBeNull(); expect(p.stash).toEqual([d[1].id]); expect(applyOp(p, { k: 'deal', i: 1 })).toBeTruthy(); expect(applyOp(p, { k: 'deal', i: 9 })).toBeTruthy(); beginRaid(p); expect(deals(p).map(x => x.id)).not.toEqual(d.map(x => x.id)); expect(deals(p).every(x => !x.sold)).toBe(true); for (let s = 1; s < 400; s++) for (const m of [0, 1, 2, 3, 4]) expect(deals({ seed: s * 5e6, raids: s, fac: { ...p.fac, market: m }, deal: p.deal })).toHaveLength(m + 1); });
+  it('一键配装只会越换越好，不会丢东西；全部卸下可还原', () => { const p = rich(['edge0', 'edge2', 'heart1', 'armor1', 'armor3', 'pack1', 'medkit', 'medkit', 'medkit', 'tonic', 'tonic', 'r_key']); p.load.armor = 'armor2'; const all = [...p.stash, 'armor2'].sort(); applyOp(p, { k: 'auto' }); expect(p.load).toMatchObject({ c: ['edge2', 'heart1'], armor: 'armor3', pack: 'pack1', r: null }); expect(p.load.bag.sort()).toEqual(['medkit', 'medkit', 'tonic', 'tonic']); applyOp(p, { k: 'strip' }); expect(p.stash.sort()).toEqual(all); });
+});
+describe('学识、专精、目标', () => {
+  it('学识要先投够前几层；每个节点都加得满', () => { const p = rich(); p.level = 99; expect(applyOp(p, { k: 'talent', id: 'choice' })).toBeTruthy(); for (const t of [...TALENTS].sort((a, b) => a.tier - b.tier)) for (let i = 0; i < t.max; i++) expect(applyOp(p, { k: 'talent', id: t.id }), t.id).toBeNull(); for (const t of TALENTS) expect(unlocked(p.talents, t.id)).toBe(true); expect(TIER_NEED).toHaveLength(4); const bare = { c: [null, null] as [null, null], pack: null }, z = buildMods('warden', new Set(), {}, bare), m = buildMods('warden', new Set(), p.talents, bare, 99, 10); expect(m.hp / z.hp).toBeLessThan(1.2); expect(m.dmg).toBe(z.dmg); expect(m.sneak).toBeCloseTo(1.16); expect(sellPrice(p, 'idol')).toBe(Math.round(720 * 1.12)); });
+  it('旧存档：不合规的学识整棵退回，点数不丢，新字段补齐', () => { const p = sanitize({ level: 12, talents: { extract: 3, hp: 3 }, stash: ['idol'], fac: { safe: 99, vault: 'x' }, got: { wins: 77 }, tally: null }); expect(p.talents).toEqual({}); expect(pointsLeft(p)).toBe(11 + 2); expect(p.fac.safe).toBe(3); expect(p.fac.vault).toBe(0); expect(p.seen).toContain('idol'); expect(sanitize(JSON.parse(JSON.stringify(p)))).toEqual(p); });
+  it('专精按使用的职业涨；撤离点亮图鉴并有奖金，目标领一次就没了', () => { expect(master(masterNeed(1)).lv).toBe(2); expect(master(1e9).lv).toBe(10); const p = rich([], 0); beginRaid(p); const s = endRaid(p, result({ hero: 'binder', bag: ['gear', 'gear', 'idol'], mons: 25 })); expect(p.mast.binder).toBe(s.xp); expect(p.mast.warden).toBeUndefined(); expect(s.fresh.sort()).toEqual(['gear', 'idol']); expect(p.money).toBe(230); expect(applyOp(p, { k: 'claim', id: 'mons' })).toBeNull(); expect(p.money).toBe(530); expect(applyOp(p, { k: 'claim', id: 'mons' })).toBeTruthy(); for (const g of GOAL_IDS) expect([...GOALS[g].need].sort((a, b) => a - b)).toEqual(GOALS[g].need); });
+  it('自己带进去的遗物不算带出', () => { const p = rich(); p.load.r = 'r_key'; beginRaid(p); endRaid(p, result({ gear: { ...result().gear, r: 'r_key' }, bag: ['r_eye'] })); expect(p.tally.relics).toBe(1); });
+});
+describe('保险匣与配发', () => {
+  it('挑最值钱且装得下的财物，不含装备', () => { expect(salvage(3, ['heartbox', 'pearl', 'gear', 'edge3'])).toEqual(['heartbox']); expect(salvage(2, ['heartbox', 'pearl', 'idol', 'watch'])).toEqual(['pearl']); expect(salvage(1, ['armor3', 'r_key'])).toEqual([]); expect(salvage(0, ['gear'])).toEqual([]); });
+  it('对局里：医务室配发补给；阵亡时保住的财物进仓库，且不会又掉在地上', () => {
+    const log: S2C[] = [], profile = rich([], 0); Object.assign(profile.fac, { safe: 2, clinic: 3, study: 1 }); const m: Member = { key: 'a', profile, online: true, offT: 0, agent: null, score: null, send: x => log.push(x) }, r = new Room('T', 'private'); r.opts = { mode: 'ffa', bots: 0, diff: 0 }; r.join(m); r.start(); const a = m.agent!; expect(a.bag.map(i => i[1])).toEqual(['medkit', 'medkit', 'tonic']); expect(a.jobs).toHaveLength(3); for (let i = 0; i < 200; i++) { r.tick(); r.monsters.length = 0; }
+    a.bag.push([9001, 'pearl'], [9002, 'watch'], [9003, 'edge3']); r.handle(m, { t: 'quit' }); expect(profile.stash).toEqual(['pearl']); const drop = r.boxes.find(b => b.info.name.endsWith('的遗物'))!.items.map(i => i[1]); expect(drop).not.toContain('pearl'); expect(drop).toEqual(expect.arrayContaining(['watch', 'edge3'])); const over = log.find((x): x is Extract<S2C, { t: 'over' }> => x.t === 'over')!; expect(over.settle!.kept).toEqual(['pearl']); expect(over.items).not.toContain('pearl');
+  });
+  it('仓库上限随设施提升', () => { const p = rich(); expect(stashMax(p)).toBe(60); p.fac.vault = 4; expect(stashMax(p)).toBe(140); });
+});

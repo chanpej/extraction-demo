@@ -10,7 +10,7 @@ export type Mat = 'castle' | 'brick' | 'stone' | 'plaster' | 'slate' | 'wood' | 
 export interface Part { s: 'box' | 'cyl' | 'gable' | 'spire' | 'hull'; m: Mat; c: number; p: [number, number, number]; d: [number, number, number]; q: [number, number, number, number] }
 export interface Prop { m: string; x: number; y: number; z: number; ry: number; s: number; off?: boolean }
 export interface LootSpot { x: number; y: number; z: number; tier: number; ry: number }
-export interface Pad { x: number; y: number; z: number; vx: number; vy: number; vz: number }
+export interface Pad { x: number; y: number; z: number; vx: number; vy: number; vz: number; /** 落点与屋顶高度 */ tx: number; tz: number; top: number }
 export interface Lamp { x: number; y: number; z: number; c: number; i: number; r: number; street?: boolean }
 export interface Lair { p: P2; r: number; kinds: MonsterId[] }
 export interface Road { a: [number, number]; b: [number, number]; w: number }
@@ -34,7 +34,16 @@ export class World {
   static take() { return World.idle.pop() ?? new World(); }
   static give(w: World) { if (World.idle.length < 3) World.idle.push(w); else w.physics.free(); }
   private light = new Uint8Array(HALF * HALF * 4); private seed = 4711; private doors: P2[] = [];
-  constructor() { this.city(); for (const p of [...this.spawns, ...this.extracts, ...this.dropSites]) this.settle(p); this.physics.step(); this.lightmap(); }
+  constructor() { this.city(); for (const p of [...this.spawns, ...this.extracts, ...this.dropSites]) this.settle(p); this.physics.step(); this.roofs(); this.physics.step(); this.lightmap(); }
+  /** 蒸汽升降口通向的每处屋顶放一口好箱子。放在最后做，不影响前面随机摆放的结果 */
+  private roofs() {
+    for (const p of this.pads) {
+      const from = (x: number, z: number) => this.ray(new THREE.Vector3(x, p.top + 5, z), new THREE.Vector3(0, -1, 0), 12), h = from(p.tx, p.tz); if (!h) continue;
+      // 屋顶是斜的：沿等高线走 4 米，朝下坡方向搭一个平台，台面正好和落点一样高
+      const l = Math.hypot(h.n.x, h.n.z) || 1, ex = Math.round(h.n.x / l), ez = Math.round(h.n.z / l), k = Math.sign((p.tx - p.x) * ez - (p.tz - p.z) * ex) || 1, x = p.tx + ez * k * 4 + ex * 0.9, z = p.tz - ex * k * 4 + ez * 0.9, y = p.top + 5 - h.t;
+      this.box('plank', 0x6a5238, x, y - 1.3, z, ex ? 1.8 : 2.6, 1.32, ex ? 2.6 : 1.8); this.chest(x, z, 2, y + 0.02, ex ? Math.PI / 2 : 0);
+    }
+  }
   private rnd() { this.seed = (this.seed * 16807) % 2147483647; return this.seed / 2147483647; }
   private pick<T>(a: readonly T[]): T { return a[Math.floor(this.rnd() * a.length)]; }
 
@@ -64,7 +73,7 @@ export class World {
   private barrel(x: number, z: number) { this.rnd(); this.prop('wine_barrel_01', x, z, this.rnd() * 6, 1.25, [0.72, 0.88, 0.72]); }
   private barrel2(x: number, y: number, z: number) { this.props.push({ m: 'wine_barrel_01', x, y: y - 0.05, z, ry: this.rnd() * 6, s: 1.1 }); }
   private tree(x: number, z: number, s = 1) { this.trees.push({ x, z, s }); this.physics.createCollider(RAPIER.ColliderDesc.cylinder(1.6, 0.26 * s).setTranslation(x, 1.6, z)); this.nav.blockCircle(x, z, 0.28 * s); }
-  private vent(x: number, z: number, height: number, tx: number, tz: number) { const vy = Math.sqrt(2 * 19 * (height + 1.5)), t = vy / 19 + Math.sqrt(3 / 19); this.pads.push({ x, y: 0, z, vx: (tx - x) / t, vy, vz: (tz - z) / t }); this.cyl('tread', 0x4a4038, x, 0, z, 1.1, 0.07, { solid: false }); }
+  private vent(x: number, z: number, height: number, tx: number, tz: number) { const vy = Math.sqrt(2 * 19 * (height + 1.5)), t = vy / 19 + Math.sqrt(3 / 19); this.pads.push({ x, y: 0, z, vx: (tx - x) / t, vy, vz: (tz - z) / t, tx, tz, top: height }); this.cyl('tread', 0x4a4038, x, 0, z, 1.1, 0.07, { solid: false }); }
 
   /** 四面墙的可进入房间，门窗是真正的洞口 */
   private hall(b: Hall) {
