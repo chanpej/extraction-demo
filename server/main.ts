@@ -19,11 +19,12 @@ const http = createServer((req, res) => {
   if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404).end('Not found'); return; }
   res.writeHead(200, { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': /-[\w-]{8}\.(js|css)$/.test(path) ? 'public, max-age=31536000, immutable' : path.startsWith('/assets/') ? 'public, max-age=3600' : 'no-cache' }); createReadStream(file).pipe(res);
 });
-const browse = () => { if (process.argv.includes('--open') && process.platform === 'win32') spawn('cmd', ['/c', 'start', '', `http://localhost:${port}`], { stdio: 'ignore', windowsHide: true }).on('error', () => {}); };
+/** 要等它做完再退出：主进程一结束，Windows 会把还没跑完的子进程一起关掉 */
+const browse = () => new Promise<void>(r => { if (process.argv.includes('--open') && process.platform === 'win32') spawn('cmd', ['/c', 'start', '', `http://localhost:${port}`], { stdio: 'ignore', windowsHide: true }).on('error', () => r()).on('exit', () => r()); else r(); });
 for (let told = false; ;) {
   const h = await holder(port); if (h.k === 'free') break;
   if (h.k === 'game') {
-    if (h.version === version && h.lan === lan) { console.log(`The game is already running in another window: http://localhost:${port}`); browse(); process.exit(0); }
+    if (h.version === version && h.lan === lan) { console.log(`The game is already running in another window: http://localhost:${port}`); await browse(); process.exit(0); }
     if (!told) { told = true; console.log(`\nAn older game window is still running on port ${port}, so friends may not be able to join.\nPlease close all other black windows. This one will continue by itself...`); } await new Promise(r => setTimeout(r, 1000)); continue;
   }
   if (fixed || port >= 8089) { console.error(`Port ${port} is used by another program. Close that program, then start again.`); process.exit(1); }
@@ -32,6 +33,6 @@ for (let told = false; ;) {
 await attachGameServer(http, { db: process.env.DB_FILE || 'data/game.db', exclusive: true });
 http.on('error', (e: NodeJS.ErrnoException) => { console.error(e.code === 'EADDRINUSE' ? `Port ${port} is already in use. Close the program that uses it, then start again.` : e); process.exit(1); });
 http.listen(port, host, () => {
-  console.log(`Server is running: http://localhost:${port}`); browse(); if (!lan) { console.log('Only this computer can join.'); return; }
+  console.log(`Server is running: http://localhost:${port}`); void browse(); if (!lan) { console.log('Only this computer can join.'); return; }
   const urls = lanUrls(http); console.log(urls.length ? `Friends on the same LAN can open: ${urls.join('  or  ')}` : 'No LAN address found. Please check your network connection.'); console.log('If friends cannot connect: allow Node.js in Windows Firewall for your current network type (private or public).');
 });
