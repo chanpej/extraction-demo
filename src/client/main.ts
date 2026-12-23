@@ -19,7 +19,7 @@ import { setLoot } from './loot';
 import { lodReady } from './lod';
 import { FREE } from './moves';
 import { unpackBodies } from './pack';
-import { makeBody, setBodies, setPeople, type Body } from './people';
+import { makeBody, RIM_K, setBodies, setPeople, type Body } from './people';
 import { Post, type Quality } from './post';
 import { Stage } from './scene';
 import { saveSettings, settings, type Settings } from './settings';
@@ -36,7 +36,7 @@ class App {
   constructor(canvas: HTMLCanvasElement, assets: Assets) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }); this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap; this.renderer.shadowMap.autoUpdate = false; this.renderer.autoClear = false; this.camera.rotation.order = 'YXZ';
     this.stage = new Stage(new World(), this.renderer, assets, weakGpu()); this.fx = new Fx(this.stage.scene, this.stage.glow, this.stage.dot); this.view = new ViewModel(this.stage.env); this.post = new Post(this.renderer, assets.tex.sand.c);
-    this.joinCode = new URLSearchParams(location.search).get('room'); if (weakGpu()) { this.autoQ = this.baseQ = 'medium'; this.dprK = this.baseK = Math.min(1, Math.sqrt(1.02e6 / (innerWidth * innerHeight * Math.min(devicePixelRatio, 1) ** 2))); } this.applyQuality(); this.warm = ([...HERO_IDS, ...MONSTER_IDS] as const).map(k => makeBody(k)); performance.mark('stage'); this.spare = samples(this.stage.dot); this.post.tone();  addEventListener('resize', () => this.resize()); this.events(); setVolume(settings.fx, settings.music);
+    this.joinCode = new URLSearchParams(location.search).get('room'); if (weakGpu()) { this.autoQ = this.baseQ = 'medium'; this.dprK = this.baseK = Math.min(1, Math.sqrt(1.02e6 / (innerWidth * innerHeight * Math.min(devicePixelRatio, 1) ** 2))); } this.applyQuality(); this.warm = ([...HERO_IDS, ...MONSTER_IDS] as const).map(k => makeBody(k)); this.warm[0].setRim(true, true); /* 队友的蓝色描边也要提前编译 */ performance.mark('stage'); this.spare = samples(this.stage.dot); this.post.tone();  addEventListener('resize', () => this.resize()); this.events(); setVolume(settings.fx, settings.music);
     this.conn = new Conn(m => this.receive(m), (on, msg) => { text('net', msg); show('net', !on); if (!on && this.match) { this.match.dispose(); this.match = null; this.toMenu(); } }); this.kit = { ears: new Ears($<HTMLCanvasElement>('ears')), stage: this.stage, fx: this.fx, view: this.view, hud: this.hud, camera: this.camera, canvas, conn: this.conn };
   }
 
@@ -66,8 +66,9 @@ class App {
     switch (m.t) {
       case 'error': this.toast(m.m); sfx.deny(); return;
       case 'profile': { const first = !u.p; u.p = m.p; this.setHero(); if (first) { this.toMenu(); $('loading').classList.add('done'); performance.mark('ready'); setTimeout(() => $('loading').remove(), 700); if (this.joinCode && !this.match) { this.conn.send({ t: 'join', code: this.joinCode }); this.joinCode = null; } } u.render(); return; }
-      case 'joined': u.room = m.kind === 'solo' ? null : { code: m.code, kind: m.kind }; u.lobby = null; u.tab = 'play'; if (m.kind !== 'solo') history.replaceState(null, '', this.link(m.code)); return;
+      case 'joined': u.room = m.kind === 'solo' ? null : { code: m.code, kind: m.kind }; u.lobby = null; u.tab = m.kind === 'solo' ? 'play' : 'net'; if (m.kind !== 'solo') this.conn.send({ t: 'rooms' }); if (m.kind !== 'solo') history.replaceState(null, '', this.link(m.code)); return;
       case 'left': u.room = null; u.lobby = null; history.replaceState(null, '', this.link('')); u.render(); return;
+      case 'rooms': u.rooms = m; if (!this.match && u.tab === 'net') u.render(); return;
       case 'lobby': u.lobby = m; if (!this.match) u.render(); return;
       case 'start': this.match?.dispose(); this.watching = false; this.match = new Match(this.kit, m); this.match.onOver = o => { if (this.match!.drill) { this.endMatch(); return; } this.menu.result(o, this.match!.solo, !this.match!.solo && !!u.lobby?.members.some(x => !x.you && x.state === 'alive')); show('result', true); show('hud', false); }; $('tips').classList.toggle('hidden', (u.p?.raids ?? 9) > 3); this.match.onPause = v => { show('pause', v); if (v) { text('pauseT', this.match?.solo ? '已暂停' : '菜单（对局仍在进行）'); $('pauseSet').innerHTML = u.set(); } }; for (const i of ['menu', 'result', 'pause']) show(i, false); show('hud', true); if (Object.assign(window, {}) && import.meta.env.DEV) (window as unknown as Record<string, unknown>).__match = this.match; return;
       default: this.match?.receive(m);
@@ -78,14 +79,16 @@ class App {
   private endMatch() { this.match?.dispose(); this.match = null; this.watching = false; this.toMenu(); }
 
   // ---------- 界面事件 ----------
+  /** 用局域网地址打开时没有剪贴板接口，退回到旧办法 */
+  private copy(s: string, ok: string) { const old = () => { const t = document.createElement('textarea'); t.value = s; t.style.cssText = 'position:fixed;opacity:0'; document.body.append(t); t.select(); const done = document.execCommand('copy'); t.remove(); if (done) this.toast(ok); else prompt('复制下面的内容', s); }; if (navigator.clipboard) navigator.clipboard.writeText(s).then(() => this.toast(ok), old); else old(); }
   private op(op: Op) { this.conn.send({ t: 'op', op }); }
-  private opts(o: Partial<{ mode: Mode; bots: number; diff: number }>) { const l = this.menu.lobby; if (l) this.conn.send({ t: 'opts', o: { ...l.opts, ...o } }); }
+  private opts(o: Partial<{ mode: Mode; bots: number; diff: number; open: boolean }>) { const l = this.menu.lobby; if (l) this.conn.send({ t: 'opts', o: { ...l.opts, ...o } }); }
   private act(a: string, d: DOMStringMap, right: boolean) {
     const c = this.conn, m = this.match, i = d.i ?? '', n = Number(i), u = this.menu;
     switch (a) {
-      case 'tab': u.tab = i as Tab; u.render(); break; case 'hero': this.op({ k: 'hero', id: i as never }); break; case 'diff': u.setDiff(n); u.render(); break;
+      case 'tab': u.tab = i as Tab; if (i === 'net') c.send({ t: 'rooms' }); u.render(); break; case 'enter': c.send({ t: 'join', code: i }); break; case 'side': c.send({ t: 'side', n }); break; case 'open': this.opts({ open: i === '1' }); break; case 'copyUrl': this.copy(i, '网址已复制，发给朋友吧'); break; case 'hero': this.op({ k: 'hero', id: i as never }); break; case 'diff': u.setDiff(n); u.render(); break;
       case 'solo': c.send({ t: 'solo', diff: u.diff, mate: u.mate || null }); break; case 'mate': u.setMate(i as never); u.render(); break; case 'drill': c.send({ t: 'solo', diff: u.diff, drill: true }); break; case 'quick': c.send({ t: 'quick' }); break; case 'create': c.send({ t: 'create' }); break; case 'leave': c.send({ t: 'leave' }); break; case 'start': c.send({ t: 'start' }); break; case 'mode': this.opts({ mode: i as Mode }); break; case 'bots': this.opts({ bots: n }); break; case 'rdiff': this.opts({ diff: n }); break;
-      case 'copy': { const url = location.origin + location.pathname + `?room=${u.room?.code ?? ''}`; navigator.clipboard?.writeText(url).then(() => this.toast('邀请链接已复制'), () => prompt('复制这个链接发给朋友', url)) ?? prompt('复制这个链接发给朋友', url); break; }
+      case 'copy': { const home = /^(localhost|127\.|\[::1)/.test(location.hostname) ? u.rooms?.lan[0] ?? location.origin : location.origin; /* 发给朋友的不能是 localhost */ this.copy(`${home}${location.pathname}?room=${u.room?.code ?? ''}`, '邀请链接已复制'); break; }
       case 'rename': { const s = prompt('输入新的昵称（最多 12 个字）', u.p?.name ?? ''); if (s) this.op({ k: 'name', name: s }); break; }
       case 'stash': if (right) { sfx.pick(); this.op({ k: 'sell', i: n }); } else if (u.p && ITEMS[u.p.stash[n]]?.kind === 'loot') this.toast('这件物品只能出售（右键）'); else this.op({ k: 'equip', i: n }); break;
       case 'sellLoot': sfx.rare(); this.op({ k: 'sellLoot' }); break; case 'unequip': this.op({ k: 'unequip', slot: d.slot as never, i: n }); break; case 'buy': sfx.pick(); this.op({ k: 'buy', id: i }); break; case 'talent': sfx.level(); this.op({ k: 'talent', id: i as never }); break; case 'respec': this.op({ k: 'respec' }); break;
@@ -94,11 +97,12 @@ class App {
     }
   }
   private events() {
+    setInterval(() => { if (!this.match && this.menu.tab === 'net' && !this.menu.room && !document.hidden) this.conn.send({ t: 'rooms' }); }, 1500);
     const find = (e: Event) => (e.target as HTMLElement).closest?.<HTMLElement>('[data-act]') ?? null;
     addEventListener('click', e => { initAudio(); const b = find(e); if (!b || (b as HTMLButtonElement).disabled) return; sfx.click(); this.act(b.dataset.act!, b.dataset, false); });
     addEventListener('contextmenu', e => { e.preventDefault(); const b = find(e); if (b && !(b as HTMLButtonElement).disabled && ['stash', 'bagItem'].includes(b.dataset.act!)) this.act(b.dataset.act!, b.dataset, true); });
-    addEventListener('submit', e => { e.preventDefault(); const v = $<HTMLInputElement>('joinCode').value.trim(); if (v) this.conn.send({ t: 'join', code: v }); });
-    addEventListener('input', e => { const t = e.target as HTMLInputElement, k = t.dataset?.set as keyof Settings | undefined; if (!k) return; const v = t.type === 'checkbox' ? t.checked : t.type === 'range' ? Number(t.value) : t.value; Object.assign(settings, { [k]: v }); saveSettings(); const o = t.parentElement!.querySelector('output'); if (o) o.textContent = k === 'fov' ? `${v}°` : k === 'fx' || k === 'music' ? `${Math.round(Number(v) * 100)}%` : Number(v).toFixed(2); if (k === 'quality') { this.autoQ = this.baseQ; this.dprK = this.baseK; this.gpu = 0; this.applyQuality(); } setVolume(settings.fx, settings.music); });
+    addEventListener('submit', e => { e.preventDefault(); const v = $<HTMLInputElement>('joinCode').value.trim(); if (v.length !== 4) this.toast('房间号是 4 位字母或数字'); else this.conn.send({ t: 'join', code: v }); });
+    addEventListener('input', e => { const t = e.target as HTMLInputElement, k = t.dataset?.set as keyof Settings | undefined; if (!k) return; let v: string | number | boolean = t.type === 'checkbox' ? t.checked : t.type === 'range' || t.type === 'number' ? Number(t.value) : t.value; if (k === 'sens') { if (!t.value || !(Number(v) > 0)) return; v = Math.min(5, Math.max(0.05, Number(v))); t.closest('label')!.querySelectorAll<HTMLInputElement>('input').forEach(x => { if (x !== t) x.value = String(v); }); } Object.assign(settings, { [k]: v }); saveSettings(); const o = t.parentElement!.querySelector('output'); if (o) o.textContent = k === 'fov' ? `${v}°` : k === 'bob' && !v ? '关' : k === 'fx' || k === 'music' || k === 'bob' ? `${Math.round(Number(v) * 100)}%` : Number(v).toFixed(2); if (k === 'quality') { this.autoQ = this.baseQ; this.dprK = this.baseK; this.gpu = 0; this.applyQuality(); } setVolume(settings.fx, settings.music); });
     addEventListener('keydown', e => { if (this.watching && e.code === 'Escape') { this.watching = false; show('result', true); } });
     $('view').addEventListener('mousemove', e => { if (!this.match && e.buttons & 1) this.heroSpin += e.movementX * 0.012; });
   }
@@ -113,7 +117,7 @@ class App {
     if (m) { m.frame(dt); this.post.hurt = this.hud.hurtK; this.post.mad = m.mad; this.post.punch = m.punch; } else {
       const p = this.stand, a = 2.45 + Math.sin(this.t * 0.16) * 0.05; this.camera.position.set(p.x + Math.sin(a) * 4.2, 1.2 + Math.sin(this.t * 0.4) * 0.03, p.z + Math.cos(a) * 4.2); this.camera.lookAt(p.x - Math.cos(a) * 0.42, 1.22, p.z + Math.sin(a) * 0.42); if (this.camera.fov !== 42) { this.camera.fov = 42; this.camera.updateProjectionMatrix(); } this.camera.updateMatrixWorld(); if ((this.showT -= vis) <= 0 && this.hero) { this.showT = 4 + Math.random() * 3; const h = this.heroId; if (h === 'warden' || h === 'rivet') this.hero.act('swing', this.showN++ % 3); else this.hero.act('cast'); } this.hero?.update(vis, { vx: 0, vz: 0, yaw: a + 0.3 + this.heroSpin, pitch: -0.04, air: false, hold: FREE }); const lamp = this.stage.torch; lamp.position.set(p.x + Math.sin(a + 0.8) * 2.2, 2.3, p.z + Math.cos(a + 0.8) * 2.2); lamp.intensity = 9 + Math.sin(this.t * 11) * 0.5; this.stage.update(vis, this.camera); this.fx.update(vis, innerHeight); this.post.hurt = this.post.mad = this.post.punch = 0; listen(0, 0, 0);
     }
-    const g = ambientAt(this.camera.position), want = this.meter(g.e); this.post.exposure += (want - this.post.exposure) * (1 - Math.exp(-1.6 * dt)); this.post.time = this.t; // 自动曝光：进屋变亮、出门变暗
+    const g = ambientAt(this.camera.position), want = this.meter(g.e); this.post.exposure += (want - this.post.exposure) * (1 - Math.exp(-1.6 * dt)); this.post.time = this.t; RIM_K.value = 1 / this.post.exposure; // 自动曝光：进屋变亮、出门变暗；描边不受影响
     const r = this.renderer; this.post.render(this.camera, () => r.render(this.stage.scene, this.camera), () => { r.render(this.stage.glow, this.camera); if (m && !$('hud').classList.contains('hidden')) { r.clearDepth(); r.render(this.view.scene, this.view.camera); } }); this.adapt(dt);
     this.frames++; if ((this.fpsT += dt) > 0.5) { show('fps', settings.fps); text('fps', `${Math.round(this.frames / this.fpsT)} FPS · ${this.post.quality}${this.dprK < 1 ? ` ${Math.round(this.dprK * 100)}%` : ''}`); this.frames = this.fpsT = 0; }
   }

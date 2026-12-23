@@ -29,7 +29,7 @@ const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion(), UP = new 
 const v1 = V(), v2 = V(), v4 = V(), q1 = Q(), q2 = Q(), q3 = Q();
 type Bones = Record<string, THREE.Bone>;
 export interface Motion { vx: number; vz: number; yaw: number; pitch: number; air: boolean; hold: Hold }
-export interface Body { readonly root: THREE.Group; readonly scale: number; update(dt: number, m: Motion): void; act(k: ActKind, n?: number): void; /** at 是命中点，dir 是受力方向 */ hit(at?: THREE.Vector3, dir?: THREE.Vector3, heavy?: boolean): void; setXray(v: boolean, c?: number): void; setCloak(k: number): void; hand(out: THREE.Vector3): THREE.Vector3; blade(): { a: THREE.Vector3; b: THREE.Vector3 } | null; /** 按距离切换精度 */ lod(d: number): void; /** 不在视野里时只推进时间 */ skip(dt: number): void; die(push: THREE.Vector3): void; corpse(dt: number): boolean; dispose(): void }
+export interface Body { readonly root: THREE.Group; readonly scale: number; update(dt: number, m: Motion): void; act(k: ActKind, n?: number): void; /** at 是命中点，dir 是受力方向 */ hit(at?: THREE.Vector3, dir?: THREE.Vector3, heavy?: boolean): void; setXray(v: boolean, c?: number): void; /** 描边：敌人红色，队友蓝色 */ setRim(v: boolean, ally?: boolean): void; setCloak(k: number): void; hand(out: THREE.Vector3): THREE.Vector3; blade(): { a: THREE.Vector3; b: THREE.Vector3 } | null; /** 按距离切换精度 */ lod(d: number): void; /** 不在视野里时只推进时间 */ skip(dt: number): void; die(push: THREE.Vector3): void; corpse(dt: number): boolean; dispose(): void }
 
 // ---------- 骨骼与反向动力学 ----------
 function turn(b: THREE.Bone, q: THREE.Quaternion) { b.parent!.getWorldQuaternion(q1); q2.copy(q1).invert().multiply(q).multiply(q1); b.quaternion.premultiply(q2); }
@@ -123,24 +123,35 @@ export class Hands {
   ends() { return this.gear?.ends() ?? null; }
 }
 
+/** 红色描边：把模型沿法线撑大一圈，只画背面。线宽按屏幕算，远近一样醒目；深度略往后推，不会画到自己身上；远处加亮，抵消雾气 */
+export const RIM_K = { value: 1 };
+function rimMat(skinned: boolean, rgb: string, more?: (s: THREE.WebGLProgramParametersWithUniforms) => void) {
+  const m = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.BackSide, fog: false }); m.customProgramCacheKey = () => `rim-${skinned}-${!!more}-${rgb}`;
+  m.onBeforeCompile = s => { s.uniforms.rK = RIM_K; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying float rD;').replace('#include <project_vertex>', `#include <project_vertex>
+    vec3 rN=normalize(normalMatrix*${skinned ? 'objectNormal' : 'normal'}); vec2 rO=rN.xy/max(length(rN.xy),.35); rD=-mvPosition.z; vec4 rB=projectionMatrix*(mvPosition-vec4(0.,0.,min(.3,rD*.08),0.)); gl_Position.z=rB.z/rB.w*gl_Position.w; gl_Position.xy+=rO*vec2(projectionMatrix[0][0]/projectionMatrix[1][1],1.)*.0072*gl_Position.w;`);
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float rD; uniform float rK;').replace('#include <opaque_fragment>', `outgoingLight=vec3(${rgb})*rK*min(exp(rD*.03),4.);\n#include <opaque_fragment>`); more?.(s); };
+  return m;
+}
+const RED = '.85,.0,.022', RIM = rimMat(true, RED), RIM_ALLY = rimMat(true, '.05,.30,.48');
 /** 把命中点换算到绑定姿势，记成一处伤口 */
 function wound(m: THREE.Material, root: THREE.Object3D, at: THREE.Vector3, scale: number, i: number, heavy: boolean) { const p = at.clone().sub(root.position).applyAxisAngle(UP, -root.rotation.y).divideScalar(scale), w = (m.userData.wounds as { value: THREE.Vector4[] }).value[i % 4]; w.set(-clamp(p.x, -0.13, 0.13), clamp(p.y * 1.12, 0.95, 1.66), -clamp(p.z, -0.1, 0.13), heavy ? 0.2 : 0.13); }
 /** 有骨骼的角色：调查员、深潜者、祭司、邪教徒。腿部按实际位移播放走跑动画，双手由姿势表驱动 */
 export class Actor implements Body {
-  readonly root = new THREE.Group(); readonly scale: number; private model: THREE.Object3D; private bones: Bones; private mix: THREE.AnimationMixer; private anim: Record<'Idle' | 'Walk' | 'Run', THREE.AnimationAction>; private mats: THREE.Material[] = []; private skinMat: THREE.MeshStandardMaterial; private gear: Gear | null = null; private ghosts: THREE.SkinnedMesh[] = []; private tiers: { m: THREE.Mesh[]; g: THREE.BufferGeometry[] }[] = []; private level = 0; private xray = new THREE.MeshBasicMaterial({ color: 0xff4a3a, transparent: true, opacity: 0.2, depthTest: false, depthWrite: false }); private shadow: THREE.Mesh;
+  readonly root = new THREE.Group(); readonly scale: number; private model: THREE.Object3D; private bones: Bones; private mix: THREE.AnimationMixer; private anim: Record<'Idle' | 'Walk' | 'Run', THREE.AnimationAction>; private mats: THREE.Material[] = []; private skinMat: THREE.MeshStandardMaterial; private gear: Gear | null = null; private ghosts: THREE.SkinnedMesh[] = []; private rims: THREE.SkinnedMesh[] = []; private tiers: { m: THREE.Mesh[]; g: THREE.BufferGeometry[] }[] = []; private level = 0; private xray = new THREE.MeshBasicMaterial({ color: 0xff4a3a, transparent: true, opacity: 0.2, depthTest: false, depthWrite: false }); private shadow: THREE.Mesh;
   private leg = 0; private speed = 0; private air = 0; private flash = 0; private crouch = 0; private flinch = 0; private flinchA = 0; private wi = 0; private dead = -1; private fall = V(); private cur: Pose; private kind: ActKind = 'none'; private n = 0; private at = 9; private t = Math.random() * 9; private beast: MonsterId | null; private hero: HeroId | null;
   constructor(id: HeroId | Exclude<MonsterId, 'shog'>) {
     this.hero = id in LOOKS ? (id as HeroId) : null; this.beast = this.hero ? null : (id as MonsterId); this.scale = this.beast ? MONSTERS[this.beast].scale : 1; const r = rig(); this.model = r.model; this.bones = r.bones; r.model.updateWorldMatrix(true, true); const list = boneList.map(n => r.bones[n]), skel = new THREE.Skeleton(list);
     this.skinMat = skin(this.beast && this.beast !== 'cult' ? 'fish' : 'cloth'); this.mats.push(this.skinMat); const shapes = coat(id), body = new THREE.SkinnedMesh(shapes[0], this.skinMat); this.tiers.push({ m: [body], g: shapes }); this.root.add(body); body.bind(skel, new THREE.Matrix4()); const meshes: THREE.SkinnedMesh[] = [body];
     for (const s of r.skins) { if (!this.hero || /visor/i.test(s.name)) { s.visible = false; continue; } let g = under.get('hero'); if (!g) { const k = keep(s, n => /^(Left|Right)(Leg|Foot|Toe|Hand)/.test(n)); under.set('hero', (g = [compact(k), compact(simplify(k, 0.3, 0.02)), compact(simplify(k, 0.1, 0.06))])); } s.geometry = g[0]; this.tiers.push({ m: [s], g }); const m = (s.material as THREE.MeshStandardMaterial).clone(); m.color.setRGB(...CLOTH[this.hero]); m.roughness = 0.85; m.metalness = 0; m.transparent = false; m.side = THREE.FrontSide; m.onBeforeCompile = x => { applyGI(x); dye(x); }; m.customProgramCacheKey = () => 'under'; s.material = m; this.mats.push(m); meshes.push(s); }
-    for (const s of meshes) { s.frustumCulled = false; s.receiveShadow = true; const x = s.clone(); x.material = this.xray; x.visible = false; x.renderOrder = 5; x.bind(s.skeleton, s.bindMatrix); s.parent!.add(x); this.ghosts.push(x); this.tiers.find(t => t.m[0] === s)?.m.push(x); }
+    for (const s of meshes) { s.frustumCulled = false; s.receiveShadow = true; const x = s.clone(); x.material = this.xray; x.visible = false; x.renderOrder = 5; x.bind(s.skeleton, s.bindMatrix); s.parent!.add(x); this.ghosts.push(x); const o = s.clone(); o.material = RIM; o.visible = o.receiveShadow = false; o.bind(s.skeleton, s.bindMatrix); s.parent!.add(o); this.rims.push(o); this.tiers.find(t => t.m[0] === s)?.m.push(x, o); }
     this.model.rotation.y = Math.PI; this.root.add(this.model); this.root.scale.setScalar(this.scale); const src = A!.models.soldier; this.mix = new THREE.AnimationMixer(this.model); const clip = (n: string) => this.mix.clipAction(src.animations.find(a => a.name === n)!); this.anim = { Idle: clip('Idle'), Walk: clip('Walk'), Run: clip('Run') }; for (const a of Object.values(this.anim)) { a.play(); a.time = Math.random() * 0.6; a.setEffectiveWeight(0); }
     if (this.hero) { this.gear = new Gear(this.hero, NOPROBE); this.mats.push(...this.gear.mats); this.root.add(this.gear.right, this.gear.left); } this.shadow = new THREE.Mesh(DISC, new THREE.MeshBasicMaterial({ color: 0x020203, transparent: true, opacity: 0.5, depthWrite: false })); this.shadow.position.y = 0.04; this.root.add(this.shadow);
     this.cur = this.hero ? pose(this.hero, 'none', 0, 9, FREE) : beastPose(this.beast!, 'none', 9, FREE, 0);
   }
   act(k: ActKind, n = 0) { this.kind = k; this.n = n; this.at = 0; }
   hit(at?: THREE.Vector3, dir?: THREE.Vector3, heavy = false) { this.flash = 1; if (at) wound(this.skinMat, this.root, at, this.scale, this.wi++, heavy); if (dir) { this.flinch = Math.min(1.4, this.flinch + (heavy ? 1.1 : 0.65)); this.flinchA = Math.atan2(dir.x, dir.z); } }
-  setXray(v: boolean, color = 0xff4a3a) { this.xray.color.setHex(color); for (const g of this.ghosts) g.visible = v; }
+  setXray(v: boolean, color = 0xff4a3a) { this.xray.color.setHex(color).multiplyScalar(RIM_K.value); /* 暗处自动曝光会把它照成一片白 */ for (const g of this.ghosts) g.visible = v; }
+  setRim(v: boolean, ally = false) { for (const r of this.rims) { r.visible = v; r.material = ally ? RIM_ALLY : RIM; } }
   setCloak(k: number) { if (this.gear) this.gear.right.visible = this.gear.left.visible = k < 0.5; const t = k > 0.01; for (const m of this.mats) { if (m.userData.fixed ?? (m.userData.fixed = m.transparent && !t && m.opacity < 1)) continue; if (m.transparent !== t) { m.transparent = t; m.needsUpdate = true; } m.opacity = 1 - k * 0.94; } (this.shadow.material as THREE.MeshBasicMaterial).opacity = 0.5 * (1 - k); }
   hand(out: THREE.Vector3) { return this.bones.RightHand.getWorldPosition(out); }
   blade() { return this.gear?.ends() ?? null; }
@@ -157,7 +168,7 @@ export class Actor implements Body {
     const eye = this.bones.LeftArm.getWorldPosition(V()).add(this.bones.RightArm.getWorldPosition(V())).multiplyScalar(0.5).addScaledVector(U, 0.17 * S); curl(this.bones, 'Right', this.cur.open[0]); curl(this.bones, 'Left', this.cur.open[1]); const h = applyHands(this.bones, this.cur, eye, R, U, F, S);
     if (this.gear) { const inv = this.root.getWorldQuaternion(Q()).invert(), L = (x: THREE.Vector3) => this.root.worldToLocal(x); L(h.r); L(h.l); h.rq.premultiply(inv); h.lq.premultiply(inv); this.gear.place(h, R.clone().applyQuaternion(inv), U.clone().applyQuaternion(inv), F.clone().applyQuaternion(inv), dt, this.t, 1); } (this.skinMat.userData.hit as { value: number }).value = this.flash; const lf = this.skinMat.userData.life as { value: number }; lf.value += ((m.hold.still ? 0.1 : 1) - lf.value) * k(9);
   }
-  die(push: THREE.Vector3) { this.dead = 0; this.setXray(false); this.setCloak(0); this.fall.copy(push).setY(0).normalize(); for (const a of Object.values(this.anim)) a.paused = true; this.shadow.visible = false; (this.skinMat.userData.hit as { value: number }).value = 0; }
+  die(push: THREE.Vector3) { this.dead = 0; this.setXray(false); this.setRim(false); this.setCloak(0); this.fall.copy(push).setY(0).normalize(); for (const a of Object.values(this.anim)) a.paused = true; this.shadow.visible = false; (this.skinMat.userData.hit as { value: number }).value = 0; }
   corpse(dt: number) {
     this.dead += dt; const t = Math.min(1, this.dead / 0.62), e = t * t * (2.2 - 1.2 * t), axis = v1.crossVectors(UP, this.fall).normalize(); this.root.quaternion.setFromAxisAngle(axis, Math.min(1, e) * 1.5).multiply(q1.setFromAxisAngle(UP, (this.root.userData.yaw ??= this.root.rotation.y) as number)); this.root.position.addScaledVector(this.fall, dt * 1.6 * (1 - t)); this.model.position.y = Math.min(1, e) * 0.1;
     for (const [n, a] of [['LeftUpLeg', -0.5], ['RightLeg', 0.7], ['LeftArm', 0.6], ['Neck', 0.4]] as const) if (t < 1) this.bones[n].rotateX(a * dt * 1.5); if (this.dead > 7) this.root.position.y -= dt * 0.25; return this.dead < 9;
@@ -175,10 +186,11 @@ function blob() {
   lump = sculpt(p, 0.03, null, (x, y, z) => Math.sin(x * 23 + y * 9) * Math.sin(z * 21) * 0.012 + Math.sin(x * 47) * Math.sin(y * 41 + z * 44) * 0.005); return lump;
 }
 export class Shoggoth implements Body {
-  readonly root = new THREE.Group(); readonly scale = MONSTERS.shog.scale; private mat = skin('fish'); private body: THREE.Mesh; private ghost: THREE.Mesh; private xray = new THREE.MeshBasicMaterial({ color: 0xff4a3a, transparent: true, opacity: 0.3, depthTest: false, depthWrite: false }); private limbs: Tentacles; private big: Tentacles; private flash = 0; private dead = -1; private t = 0; private slam = 9; private wind = 0;
+  readonly root = new THREE.Group(); readonly scale = MONSTERS.shog.scale; private mat = skin('fish'); private body: THREE.Mesh; private ghost: THREE.Mesh; private rim: THREE.Mesh; private xray = new THREE.MeshBasicMaterial({ color: 0xff4a3a, transparent: true, opacity: 0.3, depthTest: false, depthWrite: false }); private limbs: Tentacles; private big: Tentacles; private flash = 0; private dead = -1; private t = 0; private slam = 9; private wind = 0;
   constructor() {
-    const base = this.mat.onBeforeCompile, tm = { value: 0 }, w = { value: 0 }; this.mat.userData.t = tm; this.mat.userData.w = w; this.mat.customProgramCacheKey = () => 'shog'; this.mat.onBeforeCompile = (s, r) => { base.call(this.mat, s, r); Object.assign(s.uniforms, { bT: tm, bW: w }); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float bT,bW;').replace('vO=position; vON=normal;', 'vO=position; vON=normal; float bA=sin(bT*1.6+position.y*4.+position.x*3.)*.045+sin(bT*2.7+position.z*6.-position.y*3.)*.03; transformed+=normal*bA; transformed.xz*=1.+sin(bT*1.1+position.y*2.)*.035-bW*.12; transformed.y*=1.+sin(bT*1.3)*.04+bW*.2;'); };
-    this.body = new THREE.Mesh(blobs()[0], this.mat); this.body.receiveShadow = true; this.ghost = new THREE.Mesh(blobs()[0], this.xray); this.ghost.visible = false; this.root.add(this.body, this.ghost); this.root.scale.setScalar(this.scale);
+    const sway = 'float bA=sin(bT*1.6+position.y*4.+position.x*3.)*.045+sin(bT*2.7+position.z*6.-position.y*3.)*.03; transformed+=normal*bA; transformed.xz*=1.+sin(bT*1.1+position.y*2.)*.035-bW*.12; transformed.y*=1.+sin(bT*1.3)*.04+bW*.2;', base = this.mat.onBeforeCompile, tm = { value: 0 }, w = { value: 0 }; this.mat.userData.t = tm; this.mat.userData.w = w; this.mat.customProgramCacheKey = () => 'shog'; this.mat.onBeforeCompile = (s, r) => { base.call(this.mat, s, r); Object.assign(s.uniforms, { bT: tm, bW: w }); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float bT,bW;').replace('vO=position; vON=normal;', 'vO=position; vON=normal; ' + sway); };
+    const rimM = rimMat(false, RED, s => { Object.assign(s.uniforms, { bT: tm, bW: w }); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float bT,bW;').replace('#include <begin_vertex>', '#include <begin_vertex>\n' + sway); });
+    this.body = new THREE.Mesh(blobs()[0], this.mat); this.body.receiveShadow = true; this.ghost = new THREE.Mesh(blobs()[0], this.xray); this.ghost.visible = false; this.rim = new THREE.Mesh(blobs()[0], rimM); this.rim.visible = false; this.root.add(this.body, this.ghost, this.rim); this.root.scale.setScalar(this.scale);
     const L: Limb[] = Array.from({ length: 9 }, (_, i) => { const a = (i / 9) * 6.283 + 0.3; return { x: Math.sin(a) * 0.95, y: -0.06, z: Math.cos(a) * 0.95, ry: a, len: 1.1 + (i % 3) * 0.25, r: 0.13, phase: i * 2.1, lean: 0.75 }; }); this.limbs = new Tentacles(L, 0xd8ffe8, 1.3); this.limbs.set(1); this.big = new Tentacles([-0.6, 0.62].map((x, i) => ({ x, y: 1.1, z: 0.35, ry: x * 0.5, len: 2.1, r: 0.17, phase: i * 3, lean: 0.35 })), 0xd8ffe8, 1); this.big.set(1); this.root.add(this.limbs.mesh, this.big.mesh);
   }
   update(dt: number, m: Motion) { if (this.dead >= 0) return; this.t += dt; this.slam += dt; this.flash = Math.max(0, this.flash - dt * 6); this.wind += (+m.hold.wind - this.wind) * (1 - Math.exp(-7 * dt)); this.root.rotation.y = m.yaw; this.mat.userData.t.value = this.t * (1 + this.wind); this.mat.userData.w.value = this.wind; (this.mat.userData.hit as { value: number }).value = this.flash; this.big.set(1, this.slam < 0.35 ? 4.5 * (1 - this.slam / 0.6) : 1 - this.wind * 2.6); }
@@ -186,13 +198,14 @@ export class Shoggoth implements Body {
   private wi = 0;
   hit(at?: THREE.Vector3) { this.flash = 1; if (at) { const p = this.body.worldToLocal(at.clone()), w = (this.mat.userData.wounds as { value: THREE.Vector4[] }).value[this.wi++ % 4]; w.set(p.x, p.y, p.z, 0.32); } }
   setXray(v: boolean) { this.ghost.visible = v; }
+  setRim(v: boolean) { this.rim.visible = v; }
   setCloak() { /* 不会隐身 */ }
-  lod(d: number) { this.body.geometry = this.ghost.geometry = blobs()[tier(d - 3)]; }
+  lod(d: number) { this.body.geometry = this.ghost.geometry = this.rim.geometry = blobs()[tier(d - 3)]; }
   skip(dt: number) { this.t += dt; this.slam += dt; }
   hand(out: THREE.Vector3) { return out.copy(this.root.position).setY(3); }
   blade() { return null; }
-  die() { this.dead = 0; this.ghost.visible = false; }
+  die() { this.dead = 0; this.ghost.visible = this.rim.visible = false; }
   corpse(dt: number) { this.dead += dt; const k = Math.max(0.02, 1 - this.dead / 3.2); this.mat.userData.t.value += dt * 6; this.root.scale.set(this.scale * (1.3 - k * 0.3), this.scale * k, this.scale * (1.3 - k * 0.3)); this.limbs.set(k); this.big.set(k); return this.dead < 3.2; }
-  dispose() { this.mat.dispose(); this.xray.dispose(); this.limbs.dispose(); this.big.dispose(); }
+  dispose() { this.mat.dispose(); this.xray.dispose(); (this.rim.material as THREE.Material).dispose(); this.limbs.dispose(); this.big.dispose(); }
 }
 export const makeBody = (id: HeroId | MonsterId): Body => (id === 'shog' ? new Shoggoth() : new Actor(id));

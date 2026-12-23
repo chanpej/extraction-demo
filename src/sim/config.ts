@@ -1,5 +1,5 @@
 export const PLAYER = { shieldDelay: 5, shieldRegen: 25, jump: 6.1, gravity: 19, /** 疾跑倍率、起步时间、地面加速与制动 */ runMul: 1.44, runUp: 0.42, accel: 21, brake: 27, bag: 16, medHeal: 90, medTime: 1.6, tonicTime: 1.4, tonicSan: 45, ultCharge: 1100, ultPassive: 1 / 240 };
-export const MATCH = { time: 14 * 60, countdown: 3, extractOpen: 240, searchTime: 0.65, extractHold: 10, extractRadius: 4, interp: 100, rewind: 400, maxHumans: 6, maxAgents: 12, reconnect: 60, threatStep: 130, threatMax: 5, monsterCap: 60, drops: [110, 300, 500] };
+export const MATCH = { time: 14 * 60, countdown: 3, extractOpen: 240, searchTime: 0.65, extractHold: 10, extractRadius: 4, interp: 100, rewind: 400, maxHumans: 6, /** 双人小队模式最多几支真人小队 */ sides: 3, maxAgents: 12, reconnect: 60, threatStep: 130, threatMax: 5, monsterCap: 60, drops: [110, 300, 500] };
 /** 理智：0–100。越低法术越强，也越容易看见不存在的东西 */
 export const SANITY = { drain: 0.2, light: 0.45, near: 0.8, nearDist: 11, power: 0.4, broken: 5, lampRadius: 7.5 };
 

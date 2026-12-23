@@ -6,14 +6,16 @@ import type { Profile } from './profile';
 export type V3 = [number, number, number];
 /** [唯一编号, 种类, 护甲剩余耐久?] */
 export type Item = [number, string, number?];
-export interface RoomOpts { mode: Mode; bots: number; diff: number }
+export interface RoomOpts { mode: Mode; bots: number; diff: number; /** 是否出现在房间列表里；关掉后只能凭房间号加入 */ open?: boolean }
+/** 房间列表里的一行 */
+export interface RoomInfo { code: string; host: string; n: number; max: number; mode: Mode; bots: number; diff: number; playing: boolean }
 export type Op = { k: 'hero'; id: HeroId } | { k: 'name'; name: string } | { k: 'buy'; id: string } | { k: 'sell'; i: number } | { k: 'sellLoot' } | { k: 'equip'; i: number; slot?: number } | { k: 'unequip'; slot: 'c0' | 'c1' | 'armor' | 'pack' | 'bag' | 'r'; i?: number } | { k: 'talent'; id: TalentId } | { k: 'respec' };
 export type C2S =
-  | { t: 'hello'; token: string } | { t: 'op'; op: Op } | { t: 'ping'; c: number } | { t: 'solo'; diff: number; /** 训练场 */ drill?: boolean; /** AI 搭档的职业 */ mate?: HeroId | null } | { t: 'quick' } | { t: 'create' } | { t: 'join'; code: string } | { t: 'opts'; o: RoomOpts } | { t: 'start' } | { t: 'leave' }
+  | { t: 'hello'; token: string } | { t: 'op'; op: Op } | { t: 'ping'; c: number } | { t: 'solo'; diff: number; /** 训练场 */ drill?: boolean; /** AI 搭档的职业 */ mate?: HeroId | null } | { t: 'quick' } | { t: 'create' } | { t: 'rooms' } | { t: 'side'; n: number } | { t: 'join'; code: string } | { t: 'opts'; o: RoomOpts } | { t: 'start' } | { t: 'leave' }
   | { t: 'cmd'; c: Cmd } | { t: 'open'; id: number } | { t: 'close' } | { t: 'take'; u: number } | { t: 'use'; u: number } | { t: 'drop'; u: number } | { t: 'pick'; i: number } | { t: 'reroll' } | { t: 'pause'; on: boolean } | { t: 'quit' };
 export interface BoxInfo { id: number; name: string; tier: number; p: V3; ry: number; kind: 0 | 1 | 2; empty: boolean } // kind 0 固定箱 1 遗物袋 2 降临祭品
 export interface AgentInfo { id: number; name: string; hero: HeroId; team: number; bot: boolean }
-export interface MemberInfo { name: string; hero: HeroId; level: number; host: boolean; you: boolean; state: 'lobby' | 'alive' | 'dead' | 'out' }
+export interface MemberInfo { name: string; hero: HeroId; level: number; host: boolean; you: boolean; /** 双人小队模式里的队伍 0–2 */ side: number; state: 'lobby' | 'alive' | 'dead' | 'out' }
 export interface Score { name: string; hero: HeroId; bot: boolean; out: boolean; value: number; kills: number; you?: boolean }
 /** [编号, x, y, z, yaw, pitch, 标记位, 生命比例, 印记] */
 export type Pose = [number, number, number, number, number, number, number, number, number];
@@ -33,6 +35,7 @@ export type OrbKind = 0 | 1 | 2 | 3 | 4 | 5;
 export type EarKind = 'step' | 'melee' | 'spell' | 'skill' | 'beast' | 'search';
 export type S2C =
   | { t: 'error'; m: string } | { t: 'pong'; c: number } | { t: 'profile'; p: Profile } | { t: 'left' } | { t: 'joined'; code: string; kind: 'solo' | 'quick' | 'private' }
+  | { t: 'rooms'; list: RoomInfo[]; online: number; /** 服务器是否对局域网开放，以及朋友该打开的网址 */ open: boolean; lan: string[] }
   | { t: 'lobby'; members: MemberInfo[]; playing: boolean; opts: RoomOpts; last: Score[]; auto: number }
   | { t: 'start'; /** 输入序号从这里接着数，重连前的旧输入不会混进来 */ q: number; id: number; hero: HeroId; x: number; z: number; agents: AgentInfo[]; boxes: BoxInfo[]; walls: WallInfo[]; zones: ZoneInfo[]; ext: { x: number; z: number }[]; wait: number; solo: boolean; drill: boolean; mode: Mode; tal: Talents }
   | { t: 'agentAdd'; a: AgentInfo } | { t: 'go' } | { t: 's'; ts: number; ack: number; me: SelfState | null; sp: number; ps: Pose[]; ms: MonsterPose[]; mk: [number, number, number][]; left: number }

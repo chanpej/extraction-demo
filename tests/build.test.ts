@@ -9,7 +9,7 @@ import { newProfile } from '../src/sim/profile';
 import type { S2C } from '../src/sim/protocol';
 import { Room, type Agent, type Member } from '../src/sim/room';
 import { World } from '../src/sim/world';
-import { bearing, cluster } from '../src/client/ears';
+import { along, bearing, cluster, rim } from '../src/client/ears';
 
 beforeAll(async () => { await RAPIER.init(); });
 const cmd = (q: number, o: Partial<Cmd> = {}): Cmd => ({ q, x: 0, z: 0, a: 0, p: 0, b: 0, r: 0, ...o });
@@ -69,7 +69,10 @@ describe('声纹指向', () => {
   });
   it('屏幕角度：前方在上、右侧在右、背后在下，转身后跟着转；同方向合成一束', () => {
     const dir = (dx: number, dz: number) => Math.atan2(dx, dz); expect(bearing(0, dir(0, -5))).toBeCloseTo(0); expect(bearing(0, dir(5, 0))).toBeCloseTo(Math.PI / 2); expect(bearing(0, dir(-5, 0))).toBeCloseTo(-Math.PI / 2); expect(Math.abs(bearing(0, dir(0, 5)))).toBeCloseTo(Math.PI); expect(bearing(-Math.PI / 2, dir(5, 0))).toBeCloseTo(0);
-    const e = (a: number, m: number) => ({ s: m, k: 'step' as const, a, to: a, d: 1, m, t: 0, hold: 0 }), c = cluster([e(0, 9), e(0.1, 4), e(2, 7)]); expect(c.map(x => [x.e.m, x.n])).toEqual([[4, 2], [7, 1]]);
+    const e = (a: number, m: number) => ({ s: m, k: 'step' as const, a, to: a, d: 1, m, t: 0, hold: 0, v: 1, ask: 0, seen: false }), c = cluster([e(0, 9), e(0.1, 4), e(2, 7)]); expect(c.map(x => [x.e.m, x.n])).toEqual([[4, 2], [7, 1]]);
+    // 矩形边框：每个方向都落在边上，而且就在那条射线上
+    for (let i = 0; i < 72; i++) { const phi = (i / 72) * Math.PI * 2 - Math.PI, p = along(rim(phi, 400, 220), 400, 220); expect(Math.max(Math.abs(p.x) / 400, Math.abs(p.y) / 220)).toBeCloseTo(1, 3); expect(Math.cos(Math.atan2(p.x, -p.y) - phi)).toBeCloseTo(1, 4); }
+    expect(along(rim(0, 400, 220), 400, 220).ny).toBe(-1); expect(along(rim(Math.PI / 2, 400, 220), 400, 220).nx).toBe(1); expect(along(rim(Math.PI, 400, 220), 400, 220).ny).toBe(1); expect(along(rim(-Math.PI / 2, 400, 220), 400, 220).nx).toBe(-1);
   });
 });
 describe('跑步', () => {

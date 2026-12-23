@@ -7,7 +7,7 @@ import { CHARM_IDS, ITEMS, RELICS, RELIC_IDS, madness, relicOf, rollLoot, valueO
 import { Reactor, newMarks, packMarks } from './marks';
 import { Monster, type MonsterCtx } from './monster';
 import { beginRaid, endRaid, type Profile } from './profile';
-import { FLAG, type EarKind, type AgentInfo, type BoxInfo, type C2S, type Item, type JobState, type MemberInfo, type MonsterPose, type OrbKind, type Pose, type RoomOpts, type S2C, type Score, type Settle, type V3, type WallInfo, type ZoneInfo, type ZoneKind } from './protocol';
+import { FLAG, type EarKind, type AgentInfo, type BoxInfo, type C2S, type Item, type RoomInfo, type JobState, type MemberInfo, type MonsterPose, type OrbKind, type Pose, type RoomOpts, type S2C, type Score, type Settle, type V3, type WallInfo, type ZoneInfo, type ZoneKind } from './protocol';
 import { World } from './world';
 
 const V = THREE.Vector3, clamp = THREE.MathUtils.clamp, r3 = (n: number) => Math.round(n * 1000) / 1000, v3 = (v: THREE.Vector3): V3 => [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)];
@@ -22,7 +22,7 @@ interface Orb { n: number; k: OrbKind; team: number; by: Agent | null; mon: Mons
 type Unit = Agent | Monster;
 
 /** 房间里的一个真人。连接断开时 send 换成空函数，身份仍保留以便重连 */
-export interface Member { key: string; profile: Profile; send: (m: S2C) => void; online: boolean; offT: number; agent: Agent | null; score: Score | null }
+export interface Member { key: string; profile: Profile; send: (m: S2C) => void; online: boolean; offT: number; agent: Agent | null; score: Score | null; /** 双人小队模式里选的队伍 */ side?: number }
 
 export class Agent {
   hp = 0; shield = 0; armor = 0; armorMax = 0; san = 100; alive = true; state: 'alive' | 'dead' | 'out' = 'alive'; sinceHit = 99; medT = 0; medMax = 1; medKind: 'med' | 'tonic' = 'med'; invul = 0; phoenix = false; hits = 0; slam: { by: Agent; t: number } | null = null; punched = new Set<number>(); beamT = 0; dread = 0; /** 往返延迟（毫秒），由输入里的画面时刻推算 */ ping = 0; quiet = false; loudT = 0; relicT = 0; tollT = 40; gateT = 0; exposed = 0; calm = 0; rumor: Box | null = null; jobs: JobState[] = []; past: { x: number; y: number; z: number; hp: number; sh: number }[] = [];
@@ -48,14 +48,20 @@ export class Room {
   dispose() { if (this.gone) return; this.gone = true; this.agents.forEach(a => a.f.dispose()); this.agents = []; World.give(this.world); }
 
   // ---------- 房间 ----------
-  join(m: Member): boolean { if (this.members.length >= MATCH.maxHumans) return false; this.members.push(m); m.send({ t: 'joined', code: this.code, kind: this.kind }); this.lobby(); return true; }
+  join(m: Member): boolean { if (this.members.length >= MATCH.maxHumans) return false; m.side = [...Array(MATCH.sides).keys()].find(n => this.crew(n) < 2) ?? 0; this.members.push(m); m.send({ t: 'joined', code: this.code, kind: this.kind }); this.lobby(); return true; }
+  /** 这支小队现在有几名真人 */
+  private crew(n: number) { return this.members.filter(m => m.side === n).length; }
+  /** 房间列表里显示的内容；单人局、快速匹配和隐藏的房间不列出 */
+  info(): RoomInfo | null { return this.kind !== 'private' || this.opts.open === false || !this.members.length ? null : { code: this.code, host: this.members[0].profile.name, n: this.members.length, max: MATCH.maxHumans, mode: this.opts.mode, bots: this.opts.bots, diff: this.opts.diff, playing: this.phase !== 'lobby' }; }
+  /** 双人小队：真人按选好的队伍，落单的先补一名 AI 队友，其余 AI 两两一队 */
+  private pairs(total: number) { const t = this.members.map(m => 1 + (m.side ?? 0)); for (const n of new Set(t)) if (t.length < total && t.filter(x => x === n).length < 2) t.push(n); for (let i = 0; t.length < total; i++) t.push(10 + (i >> 1)); return t; }
   /** 主动离开：局内视为阵亡 */
   leave(m: Member) { if (m.agent?.alive) this.eliminate(m.agent, null, '离开了战场'); const i = this.members.indexOf(m); if (i >= 0) this.members.splice(i, 1); this.lobby(); }
   /** 掉线：局内保留一段时间等待重连，否则直接离开。返回是否保留了席位 */
   drop(m: Member): boolean { this.paused = false; /* 暂停时断线也要继续计时，否则房间永远不会释放 */ m.online = false; m.send = () => {}; if (m.agent?.alive) { m.offT = MATCH.reconnect; m.agent.queue = []; return true; } this.leave(m); return false; }
   resume(m: Member, send: Member['send']) { m.send = send; m.online = true; send({ t: 'joined', code: this.code, kind: this.kind }); if (m.agent?.alive) { m.agent.ack = m.agent.lastQ += 1000; m.agent.queue = []; this.sendStart(m.agent); if (this.phase === 'play') send({ t: 'go' }); } else this.lobby(); }
   private lobby() {
-    this.members.forEach(m => m.send({ t: 'lobby', playing: this.phase !== 'lobby', opts: this.opts, auto: Math.ceil(this.auto), last: this.last.map(s => ({ ...s, you: m.score === s })), members: this.members.map((x, i): MemberInfo => ({ name: x.profile.name, hero: x.profile.hero, level: x.profile.level, host: i === 0, you: x === m, state: x.agent?.state ?? 'lobby' })) }));
+    this.members.forEach(m => m.send({ t: 'lobby', playing: this.phase !== 'lobby', opts: this.opts, auto: Math.ceil(this.auto), last: this.last.map(s => ({ ...s, you: m.score === s })), members: this.members.map((x, i): MemberInfo => ({ name: x.profile.name, hero: x.profile.hero, level: x.profile.level, host: i === 0, you: x === m, side: x.side ?? 0, state: x.agent?.state ?? 'lobby' })) }));
   }
   /** 事务所里换了角色或装备后刷新房间列表 */
   refresh() { if (this.phase === 'lobby') this.lobby(); }
@@ -69,7 +75,7 @@ export class Room {
     const w = this.world; for (const l of w.loot) this.addBox(TIER[l.tier], l.tier, new V(l.x, l.y, l.z), rollLoot(l.tier), 0, l.ry);
     const e = w.extracts; this.extracts = (Math.random() < 0.5 ? [0, 1, 2] : [3, 4, 5]).map(i => ({ ...e[i] }));
     this.drops = MATCH.drops.map((at, i) => { const s = w.dropSites[(i + Math.floor(Math.random() * w.dropSites.length)) % w.dropSites.length]; return { at, eta: 0, x: s.x, z: s.z }; });
-    this.course = 0; this.rest = 2; const total = Math.min(MATCH.maxAgents, this.members.length + (this.drill ? 0 : this.opts.bots)), k = Math.floor(Math.random() * w.spawns.length), names = [...BOT_NAMES].sort(() => Math.random() - 0.5), sides = this.opts.mode === 'duo' ? Math.ceil(total / 2) : this.opts.mode === 'coop' ? total - this.members.length + 1 : total, team = (i: number, bot: boolean) => (this.opts.mode === 'duo' ? 1 + Math.floor(i / 2) : this.opts.mode === 'coop' && !bot ? 1 : 10 + i);
+    this.course = 0; this.rest = 2; const total = Math.min(MATCH.maxAgents, this.members.length + (this.drill ? 0 : this.opts.bots)), k = Math.floor(Math.random() * w.spawns.length), names = [...BOT_NAMES].sort(() => Math.random() - 0.5), duo = this.opts.mode === 'duo' ? this.pairs(total) : null, sides = duo ? new Set(duo).size : this.opts.mode === 'coop' ? total - this.members.length + 1 : total, team = (i: number, bot: boolean) => (duo ? duo[i] : this.opts.mode === 'coop' && !bot ? 1 : 10 + i);
     // 队友出生在一起，其余人沿地图边缘均匀分布
     const spot = new Map<number, number>(), order = w.spawns.map((_, i) => i).sort((a, b) => Math.atan2(w.spawns[a].x, w.spawns[a].z) - Math.atan2(w.spawns[b].x, w.spawns[b].z)); let used = 0;
     const place = (t: number) => { let s = spot.get(t); if (s === undefined) { s = used++; spot.set(t, s); } const p = w.spawns[order[(k + Math.round((s * order.length) / Math.max(1, sides))) % order.length]]; return w.nav.randomNear(p.x, p.z, 0, 2.5) ?? p; };
@@ -127,7 +133,8 @@ export class Room {
   handle(m: Member, msg: C2S) {
     const a = m.agent;
     if (msg.t === 'start') { if (this.members[0] === m) this.start(); return; }
-    if (msg.t === 'opts') { if (this.members[0] === m && this.kind === 'private' && this.phase === 'lobby' && msg.o && ['ffa', 'duo', 'coop'].includes(msg.o.mode)) { this.opts = { mode: msg.o.mode, bots: clamp(Math.floor(+msg.o.bots || 0), 0, MATCH.maxAgents - 1), diff: clamp(Math.floor(+msg.o.diff || 0), 0, 2) }; this.lobby(); } return; }
+    if (msg.t === 'side') { if (this.phase === 'lobby' && Number.isInteger(msg.n) && msg.n >= 0 && msg.n < MATCH.sides && m.side !== msg.n && this.crew(msg.n) < 2) { m.side = msg.n; this.lobby(); } return; }
+    if (msg.t === 'opts') { if (this.members[0] === m && this.kind === 'private' && this.phase === 'lobby' && msg.o && ['ffa', 'duo', 'coop'].includes(msg.o.mode)) { this.opts = { mode: msg.o.mode, bots: clamp(Math.floor(+msg.o.bots || 0), 0, MATCH.maxAgents - 1), diff: clamp(Math.floor(+msg.o.diff || 0), 0, 2), open: msg.o.open !== false }; this.lobby(); } return; }
     if (msg.t === 'pause') { if (this.kind === 'solo') this.paused = !!msg.on; return; }
     if (!a?.alive || this.phase !== 'play') return;
     switch (msg.t) {
