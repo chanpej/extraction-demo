@@ -7,11 +7,11 @@ export function initAudio() {
 export function setVolume(fx: number, mus: number) { volFx = fx; volMusic = mus; if (ctx) { fxBus.gain.value = fx * 0.55; musicBus.gain.value = mus * 0.3; } }
 export function listen(x: number, z: number, yaw: number) { ear.x = x; ear.z = z; ear.yaw = yaw; }
 export interface Spot { x: number; z: number }
-/** 声源节点：按距离衰减、左右声像，远处更闷 */
+/** 声源节点：按距离衰减、左右声像，远处和背后更闷 */
 function out(at: Spot | undefined, vol: number, dur: number, reach = 60): AudioNode | null {
-  if (!ctx) return null; const g = ctx.createGain(), t = ctx.currentTime; let v = vol, pan = 0, far = 0;
-  if (at) { const dx = at.x - ear.x, dz = at.z - ear.z, d = Math.hypot(dx, dz); if (d > reach) return null; far = d / reach; v *= (1 - far) ** 1.7; pan = d > 0.5 ? ((dx * Math.cos(ear.yaw) - dz * Math.sin(ear.yaw)) / d) * Math.min(1, d / 4) * 0.85 : 0; } if (v < 0.002) return null;
-  g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); const p = ctx.createStereoPanner(); p.pan.value = pan; if (far > 0.15) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 7000 * (1 - far) + 500; g.connect(f); f.connect(p); } else g.connect(p); p.connect(fxBus); return g;
+  if (!ctx) return null; const g = ctx.createGain(), t = ctx.currentTime; let v = vol, pan = 0, far = 0, back = 0;
+  if (at) { const dx = at.x - ear.x, dz = at.z - ear.z, d = Math.hypot(dx, dz); if (d > reach) return null; far = d / reach; v *= (1 - far) ** 1.7; pan = d > 0.5 ? ((dx * Math.cos(ear.yaw) - dz * Math.sin(ear.yaw)) / d) * Math.min(1, d / 4) * 0.85 : 0; back = d > 1 ? Math.max(0, (dx * Math.sin(ear.yaw) + dz * Math.cos(ear.yaw)) / d) : 0; v *= 1 - back * 0.2; } if (v < 0.002) return null;
+  g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); const p = ctx.createStereoPanner(); p.pan.value = pan; if (far > 0.15 || back > 0.1) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = (7000 * (1 - far) + 500) * (1 - back * 0.72); g.connect(f); f.connect(p); } else g.connect(p); p.connect(fxBus); return g;
 }
 function tone(f0: number, f1: number, dur: number, vol: number, type: OscillatorType = 'sine', at?: Spot, reach?: number, delay = 0) { const go = () => { const o = out(at, vol, dur, reach); if (!o || !ctx) return; const s = ctx.createOscillator(), t = ctx.currentTime; s.type = type; s.frequency.setValueAtTime(f0, t); s.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + dur); s.connect(o); s.start(); s.stop(t + dur); }; if (delay) setTimeout(go, delay); else go(); }
 function hiss(freq: number, dur: number, vol: number, at?: Spot, reach?: number, type: BiquadFilterType = 'lowpass', q = 0.7) { const o = out(at, vol, dur, reach); if (!o || !ctx) return; const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), t = ctx.currentTime; s.buffer = noise; f.type = type; f.Q.value = q; f.frequency.setValueAtTime(freq, t); f.frequency.exponentialRampToValueAtTime(Math.max(60, freq * 0.25), t + dur); s.connect(f); f.connect(o); s.start(0, Math.random() * 0.5, dur); }

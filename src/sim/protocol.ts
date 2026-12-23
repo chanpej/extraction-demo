@@ -44,7 +44,7 @@ export type S2C =
   | { t: 'hurt'; p: V3; n: number; b: 0 | 1 | 2 } // b 1 格挡 2 弹反
   | { t: 'react'; k: ReactId; p: V3; n: number; me: boolean; co: boolean } // 印记反应；co 表示与队友合击
   | { t: 'pop'; m: string; c: string } // 屏幕中央的短词
-  | { t: 'ear'; k: EarKind; a: number; d: number; m: number } // 声纹：a 世界方位角，d 强弱 0–1，m 距离档（每 10 米一档）
+  | { t: 'ear'; s: number; k: EarKind; a: number; d: number; m: number } // 声纹：s 发声者编号（0 不明），a 世界方位角，d 强弱 0–1，m 约多少米
   | { t: 'chain'; a: V3; b: V3 } | { t: 'jobs'; j: JobState[] } | { t: 'rumor'; r: { x: number; z: number; id: string } | null } | { t: 'toll'; p: V3; left: number } | { t: 'cry'; k: 'stalk' | 'notice' | 'chant'; m: number; x: number; z: number } | { t: 'boom'; p: V3; r: number; k: BoomKind } | { t: 'wall'; w: WallInfo } | { t: 'wallSet'; id: number; hp: number } | { t: 'zone'; z: ZoneInfo } | { t: 'fx'; k: 'pulse' | 'phoenix' | 'heal' | 'ult' | 'parry' | 'mad' | 'sneak' | 'rewind' | 'gate' | 'open'; p: V3; id: number }
   | { t: 'gone'; id: number; how: 'dead' | 'out'; p: V3; a: string; b: string; h: string; you: 0 | 1 | 2 } | { t: 'monGone'; id: number; p: V3; kind: number } | { t: 'note'; m: string; c: string; big?: boolean } | { t: 'threat'; n: number } | { t: 'drop'; x: number; z: number; eta: number }
   | { t: 'over'; win: boolean; reason: string; items: string[]; kills: number; mons: number; time: number; augs: AugId[]; settle: Settle | null };

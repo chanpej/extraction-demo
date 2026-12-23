@@ -1,30 +1,36 @@
 import type { EarKind } from '../sim/protocol';
 
-/** 声纹：把听到的动静画成准星周围的声波。越近波形越高、越集中 */
+/** 声纹：附近的敌人每发出声音，就在准星周围对应的方向画出波形和箭头。圆环正上方是正前方，正下方是背后 */
 export const EARS: Record<EarKind, { name: string; icon: string; c: string }> = {
-  step: { name: '脚步', icon: '👣', c: '#f0e6cc' }, melee: { name: '兵器', icon: '⚔️', c: '#ff8a68' }, spell: { name: '法术', icon: '🔮', c: '#c39aff' }, skill: { name: '技能', icon: '💥', c: '#ffc060' }, beast: { name: '怪物', icon: '🐾', c: '#8fdc96' }, search: { name: '翻找', icon: '📦', c: '#e8d070' },
+  step: { name: '脚步', icon: '👟', c: '#f0e6cc' }, melee: { name: '兵器', icon: '⚔️', c: '#ff9a70' }, spell: { name: '法术', icon: '🔮', c: '#c39aff' }, skill: { name: '技能', icon: '💥', c: '#ffc060' }, beast: { name: '怪物', icon: '🐙', c: '#9af0a2' }, search: { name: '翻找', icon: '📦', c: '#e8d070' },
 };
-interface Echo { k: EarKind; a: number; d: number; m: number; t: number; seed: number }
-const LIFE = 1.05, BARS = 15, wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+/** s 是发声者编号（0 为不明来源），a 是世界方位角，d 强弱 0–1，m 约多少米 */
+export interface Echo { s: number; k: EarKind; a: number; to: number; d: number; m: number; t: number; hold: number }
+/** 多久没再出声就消失；几米内算贴身 */
+const LIFE = 1.3, CLOSE = 8, BARS = 13, wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+/** 声源在圆环上的角度：0 正前、正值在右、±π 背后 */
+export const bearing = (yaw: number, a: number) => wrap(Math.atan2(-Math.sin(yaw), -Math.cos(yaw)) - a);
+/** 方向几乎重合的声源合成一束，以最近的那个为准 */
+export function cluster(list: Echo[], gap = 0.24) { const out: { e: Echo; n: number }[] = []; for (const e of [...list].sort((p, q) => p.m - q.m)) { const g = out.find(o => Math.abs(wrap(o.e.a - e.a)) < gap); if (g) g.n++; else out.push({ e, n: 1 }); } return out; }
 
 export class Ears {
-  private g: CanvasRenderingContext2D; private list: Echo[] = []; private loud = 0; private t = 0; private blank = true; private spike = 0; enabled = true;
+  private g: CanvasRenderingContext2D; private list: Echo[] = []; private t = 0; private blank = true; enabled = true;
   constructor(private el: HTMLCanvasElement) { this.g = el.getContext('2d')!; }
-  clear() { this.list = []; this.loud = this.spike = 0; this.wipe(); }
+  clear() { this.list = []; this.wipe(); }
   private wipe() { if (!this.blank) this.g.clearRect(0, 0, this.el.width, this.el.height); this.blank = true; }
-  /** a 是世界方位角，d 强弱，m 距离档 */
-  add(k: EarKind, a: number, d: number, m: number) { const e = this.list.find(x => x.k === k && Math.abs(wrap(x.a - a)) < 0.3); if (e) { e.a += wrap(a - e.a) * 0.6; e.d = Math.max(d, e.d * 0.7); e.m = m; e.t = 0; } else { this.list.push({ k, a, d, m, t: 0, seed: Math.random() * 9 }); if (this.list.length > 9) this.list.shift(); } }
-  /** 自己弄出的一声响动 */
-  burst(v: number) { this.spike = Math.max(this.spike, v); }
-  /** yaw 是视角；own 是自己此刻的脚步音量 0–1 */
-  update(dt: number, yaw: number, own: number) {
-    this.t += dt; this.spike = Math.max(0, this.spike - dt * 1.8); const want = Math.max(own, this.spike); this.loud += (want - this.loud) * (1 - Math.exp(-(want > this.loud ? 16 : 5) * dt)); for (const e of this.list) e.t += dt; this.list = this.list.filter(e => e.t < LIFE); if (!this.enabled || (!this.list.length && this.loud < 0.03)) { this.wipe(); return; }
-    const g = this.g, W = this.el.width, C = W / 2, k = W / 520, fwd = Math.atan2(-Math.sin(yaw), -Math.cos(yaw)); g.clearRect(0, 0, W, W); this.blank = false; g.lineCap = 'round';
-    for (const e of this.list) {
-      const s = EARS[e.k], fade = Math.min(1, e.t * 12) * (1 - (e.t / LIFE) ** 2), phi = wrap(fwd - e.a), wide = 0.16 + 0.05 * e.m, R = (168 + e.t * 16) * k, amp = (9 + 40 * e.d) * k; g.strokeStyle = s.c; g.lineWidth = 2.6 * k; g.globalAlpha = fade * (0.45 + 0.55 * e.d); g.beginPath();
-      for (let i = 0; i < BARS; i++) { const u = (i / (BARS - 1)) * 2 - 1, env = Math.cos(u * 1.45) ** 1.5, wave = 0.35 + 0.65 * Math.abs(Math.sin(this.t * 13 + i * 1.7 + e.seed) * Math.cos(this.t * 7.3 - i * 0.9)), len = Math.max(1.2 * k, amp * env * wave), a = phi + u * wide, x = Math.sin(a), y = -Math.cos(a); g.moveTo(C + x * R, C + y * R); g.lineTo(C + x * (R + len), C + y * (R + len)); } g.stroke();
-      g.globalAlpha = fade * 0.95; const x = C + Math.sin(phi) * (R - 17 * k), y = C - Math.cos(phi) * (R - 17 * k); g.font = `${14 * k}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s.icon, x, y); g.font = `700 ${10.5 * k}px "Microsoft YaHei",sans-serif`; g.fillStyle = s.c; g.shadowColor = '#000'; g.shadowBlur = 4 * k; g.fillText(e.m ? `${e.m * 10}+米` : '近处', C + Math.sin(phi) * (R - 36 * k), C - Math.cos(phi) * (R - 36 * k)); g.shadowBlur = 0;
-    }
-    if (this.loud > 0.03) { const n = 13, y = C + 108 * k; g.globalAlpha = Math.min(0.85, 0.25 + this.loud); g.strokeStyle = this.loud > 0.65 ? '#ff9a6a' : this.loud > 0.3 ? '#e8d8a8' : '#9fc8b0'; g.lineWidth = 2.4 * k; g.beginPath(); for (let i = 0; i < n; i++) { const u = (i - (n - 1) / 2) / n, h = (1 + 17 * this.loud * Math.cos(u * 2.6) * (0.35 + 0.65 * Math.abs(Math.sin(this.t * 11 + i * 1.3)))) * k, x = C + (i - (n - 1) / 2) * 5.2 * k; g.moveTo(x, y - h / 2); g.lineTo(x, y + h / 2); } g.stroke(); } g.globalAlpha = 1;
+  add(s: number, k: EarKind, a: number, d: number, m: number) {
+    const e = this.list.find(x => (s ? x.s === s : !x.s && Math.abs(wrap(x.to - a)) < 0.3)); if (!e) { this.list.push({ s, k, a, to: a, d, m, t: 0, hold: 0 }); return; }
+    e.to = a; e.d = d; e.m = m; e.t = 0; if (k !== 'step' && k !== 'beast') { e.k = k; e.hold = 0.8; } else if (e.hold <= 0) e.k = k; // 出招的图标多留一会儿，不被脚步盖掉
+  }
+  update(dt: number, yaw: number) {
+    this.t += dt; for (const e of this.list) { e.t += dt; e.hold -= dt; e.a += wrap(e.to - e.a) * (1 - Math.exp(-14 * dt)); } this.list = this.list.filter(e => e.t < LIFE); if (!this.enabled || !this.list.length) { this.wipe(); return; }
+    const W = this.el.width; this.g.clearRect(0, 0, W, W); this.blank = false; for (const { e, n } of cluster(this.list).reverse()) this.draw(e, n, bearing(yaw, e.a), W / 2, W / 520); this.g.globalAlpha = 1;
+  }
+  private draw(e: Echo, n: number, phi: number, C: number, k: number) {
+    const g = this.g, s = EARS[e.k], near = Math.max(0.15, 1 - e.m / 32), close = e.m <= CLOSE, fade = Math.min(1, (LIFE - e.t) / 0.5), wide = 0.16 + 0.12 * near, R = 160 * k, amp = (18 + 34 * near) * k, color = close ? '#ff6a52' : s.c, at = (r: number, a = phi): [number, number] => [C + Math.sin(a) * r, C - Math.cos(a) * r];
+    g.globalAlpha = fade * (0.55 + 0.45 * near); g.strokeStyle = g.fillStyle = color; g.lineCap = 'round'; g.shadowColor = '#000'; g.shadowBlur = 3 * k;
+    g.lineWidth = (3 + 1.2 * near) * k; g.beginPath(); for (let i = 0; i < BARS; i++) { const u = (i / (BARS - 1)) * 2 - 1, wave = 0.4 + 0.6 * Math.abs(Math.sin(this.t * 12 + i * 1.7 + e.s) * Math.cos(this.t * 7 - i * 0.9)), len = Math.max(1.5 * k, amp * Math.cos(u * 1.4) * wave); g.moveTo(...at(R, phi + u * wide)); g.lineTo(...at(R + len, phi + u * wide)); } g.stroke();
+    const tip = R + amp + (22 + 8 * near) * k, base = R + amp + 6 * k, half = ((9 + 5 * near) * k) / base; g.beginPath(); g.moveTo(...at(tip)); g.lineTo(...at(base, phi - half)); g.lineTo(...at(base + 3 * k)); g.lineTo(...at(base, phi + half)); g.closePath(); g.fill();
+    g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `${17 * k}px sans-serif`; g.fillText(s.icon, ...at(R - 16 * k)); g.font = `700 ${13 * k}px "Microsoft YaHei",sans-serif`; g.shadowBlur = 5 * k; g.fillText(`${e.m}米${n > 1 ? ` ×${n}` : ''}`, ...at(R - 38 * k)); g.shadowBlur = 0;
   }
 }

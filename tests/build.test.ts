@@ -9,6 +9,7 @@ import { newProfile } from '../src/sim/profile';
 import type { S2C } from '../src/sim/protocol';
 import { Room, type Agent, type Member } from '../src/sim/room';
 import { World } from '../src/sim/world';
+import { bearing, cluster } from '../src/client/ears';
 
 beforeAll(async () => { await RAPIER.init(); });
 const cmd = (q: number, o: Partial<Cmd> = {}): Cmd => ({ q, x: 0, z: 0, a: 0, p: 0, b: 0, r: 0, ...o });
@@ -57,13 +58,30 @@ describe('搭档', () => {
 describe('声纹', () => {
   it('听得见的脚步给出方位和远近，但不含坐标；潜行和队友不产生声纹', () => {
     const { room, ps: [a, b] } = setup(['warden', 'rivet']), s = room.world.dropSites[0]; a.a.f.teleport(s.x, 0.02, s.z); b.a.f.teleport(s.x + 9, 0.02, s.z); const walk = (n: number, bits: number) => { a.log.length = 0; for (let i = 0; i < n; i++) { room.handle(b.m, { t: 'cmd', c: cmd(b.a.lastQ + 1, { x: Math.sin(i / 20), z: 1, b: bits, r: room.time }) }); room.tick(); } return a.got('ear').filter(e => e.k === 'step'); };
-    const loud = walk(90, BTN.run); expect(loud.length).toBeGreaterThan(1); const e = loud[0]; expect(Object.keys(e).sort()).toEqual(['a', 'd', 'k', 'm', 't']); expect(Math.abs(e.a - Math.PI / 2)).toBeLessThan(0.7); b.a.f.teleport(s.x + 9, 0.02, s.z); for (let i = 0; i < 40; i++) room.tick(); expect(walk(60, BTN.sneak)).toHaveLength(0);
+    const loud = walk(90, BTN.run); expect(loud.length).toBeGreaterThan(1); const e = loud[0]; expect(Object.keys(e).sort()).toEqual(['a', 'd', 'k', 'm', 's', 't']); expect(e.s).toBe(b.a.id); expect(Math.abs(e.a - Math.PI / 2)).toBeLessThan(0.7); b.a.f.teleport(s.x + 9, 0.02, s.z); for (let i = 0; i < 40; i++) room.tick(); expect(walk(60, BTN.sneak)).toHaveLength(0);
+  });
+});
+describe('声纹指向', () => {
+  it('没发现你的怪物也有声纹，方位和距离准确；伪装的街灯不出声', () => {
+    const { room, ps: [p] } = setup(['warden']), s = room.world.dropSites[0]; p.a.f.teleport(s.x, 0.02, s.z);
+    for (const [dx, dz] of [[6, 0], [-6, 0], [0, 6], [0, -6]]) { room.monsters.length = 0; const m = new Monster(7000, 'brute', { x: s.x + dx, z: s.z + dz }, { x: s.x + dx, z: s.z + dz }, 0, 1, 1); m.stunT = 9; room.monsters.push(m); p.log.length = 0; for (let i = 0; i < 90; i++) { p.a.invul = 9; room.tick(); } const e = p.got('ear').filter(x => x.s === 7000); expect(e.length).toBeGreaterThan(0); expect(Math.abs(Math.atan2(Math.sin(e[0].a - Math.atan2(dx, dz)), Math.cos(e[0].a - Math.atan2(dx, dz))))).toBeLessThan(0.1); expect(Math.abs(e[0].m - 6)).toBeLessThanOrEqual(1); }
+    room.monsters.length = 0; const l = new Monster(7001, 'lure', { x: s.x + 10, z: s.z }, { x: s.x + 10, z: s.z }, 0, 1, 1); l.stunT = 9; room.monsters.push(l); p.log.length = 0; for (let i = 0; i < 90; i++) room.tick(); expect(l.state).toBe('patrol'); expect(p.got('ear').filter(x => x.s === 7001)).toHaveLength(0);
+  });
+  it('屏幕角度：前方在上、右侧在右、背后在下，转身后跟着转；同方向合成一束', () => {
+    const dir = (dx: number, dz: number) => Math.atan2(dx, dz); expect(bearing(0, dir(0, -5))).toBeCloseTo(0); expect(bearing(0, dir(5, 0))).toBeCloseTo(Math.PI / 2); expect(bearing(0, dir(-5, 0))).toBeCloseTo(-Math.PI / 2); expect(Math.abs(bearing(0, dir(0, 5)))).toBeCloseTo(Math.PI); expect(bearing(-Math.PI / 2, dir(5, 0))).toBeCloseTo(0);
+    const e = (a: number, m: number) => ({ s: m, k: 'step' as const, a, to: a, d: 1, m, t: 0, hold: 0 }), c = cluster([e(0, 9), e(0.1, 4), e(2, 7)]); expect(c.map(x => [x.e.m, x.n])).toEqual([[4, 2], [7, 1]]);
   });
 });
 describe('跑步', () => {
   const speed = (f: Fighter) => Math.hypot(f.vel.x, f.vel.z);
   it('起步有加速、松手会滑半步；疾跑只能向前；侧移后退更慢', () => {
     const f = new Fighter(new World(), 'warden'), run = (n: number, o: Partial<Cmd>) => { for (let i = 0; i < n; i++) f.step(cmd(i, o)); return speed(f); }; f.reset(-20, 41, f.mods); f.yaw = 0; run(30, {}); const jog = f.mods.speed, one = run(1, { z: 1 }); expect(one).toBeLessThan(jog * 0.2); expect(run(20, { z: 1 })).toBeGreaterThan(jog * 0.9); const rush = run(45, { z: 1, b: BTN.run }); expect(rush).toBeCloseTo(jog * PLAYER.runMul, 0); expect(rush).toBeLessThan(6); expect(run(3, {})).toBeGreaterThan(1.5); expect(run(40, {})).toBeLessThan(0.1); f.reset(-20, 41, f.mods); run(20, {}); expect(run(30, { z: -1, b: BTN.run })).toBeLessThan(jog * 0.75); f.reset(-20, 41, f.mods); run(20, {}); expect(run(30, { x: 1, b: BTN.run })).toBeLessThan(jog * 0.93);
+  });
+  it('平地直走不会莫名顿住；一直顶着墙走也穿不过去', () => {
+    const w = new World(), f = new Fighter(w, 'warden'), nav = w.nav; let sd = 7, routes = 0, frames = 0, stuck = 0, wall = 0; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+    while (routes < 160) { const x = rnd() * 220 - 110, z = rnd() * 220 - 110, a = rnd() * 6.283, dx = -Math.sin(a), dz = -Math.cos(a); let open = true; for (let s = 0; s <= 6 && open; s += 0.4) for (const o of [-0.9, 0, 0.9]) if (!nav.isFree(x + dx * s - dz * o, z + dz * s + dx * o)) open = false; if (!open) continue; routes++; f.reset(x, z, f.mods); for (let i = 0; i < 20; i++) f.step(cmd(i, { a })); for (let i = 0; i < 70; i++) { const px = f.pos.x, pz = f.pos.z; f.step(cmd(i, { z: 1, a })); const v = Math.hypot(f.vel.x, f.vel.z) / 60; frames++; if (v > 0.03 && Math.hypot(f.pos.x - px, f.pos.z - pz) < v * 0.8) stuck++; } }
+    expect(stuck / frames).toBeLessThan(0.006);
+    for (let n = 0; n < 60; n++) { const p = nav.randomNear(0, 0, 0, 100)!, a = rnd() * 6.283; f.reset(p.x, p.z, f.mods); for (let i = 0; i < 200; i++) { const b = f.pos.clone().setY(f.pos.y + 0.9); f.step(cmd(i, { z: 1, a, b: BTN.run })); const c = f.pos.clone().setY(f.pos.y + 0.9); if (b.distanceTo(c) > 0.02 && !w.sees(b, c)) wall++; } } expect(wall).toBe(0);
   });
   it('职业印记与协议一致', () => { expect(new Set(HERO_IDS.map(h => NATIVE[h])).size).toBe(4); });
 });

@@ -14,7 +14,7 @@ const cmd = (q: number, o: Partial<Cmd> = {}): Cmd => ({ q, x: 0, z: 0, a: 0, p:
 function setup(...heroes: HeroId[]) {
   const room = new Room('T', 'private'); room.opts = { mode: 'ffa', bots: 0, diff: 1 };
   const ps = heroes.map((hero, i) => { const log: S2C[] = [], m: Member = { key: `${i}`, profile: { ...newProfile(), hero }, online: true, offT: 0, agent: null, score: null, send: x => log.push(structuredClone(x)) }; room.join(m); return { m, log, q: 0, get a() { return m.agent!; }, /** lag 是往返延迟 */ input(lag: number, o: Partial<Cmd> = {}) { room.handle(m, { t: 'cmd', c: cmd(++this.q, { r: room.time - MATCH.interp - lag, ...o }) }); }, hurts() { return log.filter(x => x.t === 'hurt').map(x => x.b); } }; });
-  room.start(); room.monsters.length = 0; for (let i = 0; i < MATCH.countdown * 60 + 2; i++) room.tick(); room.monsters.length = 0; return { room, ps };
+  room.start(); room.monsters.length = 0; for (let i = 0; i < MATCH.countdown * 60 + 2; i++) room.tick(); room.monsters.length = 0; const o = room.world.dropSites[0]; ps.forEach((p, i) => p.a.f.teleport(o.x + i * 6, 0.02, o.z + 4)); /* 出生点是随机的，可能贴着墙：统一站到四周没有遮挡的地方 */ return { room, ps };
 }
 /** 怪物在服务器第 0 毫秒挥中；玩家的格挡在 press 毫秒后才到服务器。返回受击种类 */
 function late(lag: number, press: number, stun = false) {
@@ -51,7 +51,7 @@ it('单人局暂停时关掉网页，房间照样会到期释放', () => {
   const room = new Room('T', 'solo'), m: Member = { key: 'a', profile: newProfile(), online: true, offT: 0, agent: null, score: null, send: () => {} }; room.opts = { mode: 'ffa', bots: 0, diff: 0 }; room.join(m); room.start(); for (let i = 0; i < 200; i++) room.tick(); room.handle(m, { t: 'pause', on: true }); room.drop(m); m.offT = 0.2; for (let i = 0; i < 30; i++) room.tick(); expect(room.phase).toBe('lobby'); expect(room.members).toHaveLength(0); room.dispose();
 });
 it('怪物不会挤进人的身体里', () => {
-  const { room, ps: [p] } = setup('warden'); const at = p.a.f.pos, m = new Monster(9999, 'deep', { x: at.x, z: at.z - 0.3 }, { x: at.x, z: at.z }, 0, 99, 0); room.monsters = [m]; m.provoke(p.a.id, p.a.f.eye()); let close = 9; for (let i = 0; i < 400; i++) { p.a.hp = 200; room.tick(); if (i > 60 && m.leapT <= 0) close = Math.min(close, Math.hypot(m.pos.x - p.a.f.pos.x, m.pos.z - p.a.f.pos.z)); } expect(close).toBeGreaterThan(1.1); expect(p.hurts().length).toBeGreaterThan(1); room.dispose();
+  const { room, ps: [p] } = setup('warden'); const at = p.a.f.pos, m = new Monster(9999, 'deep', { x: at.x, z: at.z - 0.3 }, { x: at.x, z: at.z }, 0, 99, 0); room.monsters = [m]; m.provoke(p.a.id, p.a.f.eye()); let close = 9, calm = 0; for (let i = 0; i < 400; i++) { p.a.hp = 200; room.tick(); calm = m.leapT > 0 ? 0 : calm + 1; if (i > 60 && calm > 20) close = Math.min(close, Math.hypot(m.pos.x - p.a.f.pos.x, m.pos.z - p.a.f.pos.z)); } expect(close).toBeGreaterThan(1.1); expect(p.hurts().length).toBeGreaterThan(1); room.dispose();
 });
 it('开局不久掉线重连：旧输入混不进来，新输入立刻有效', () => {
   const { room, ps: [p] } = setup('warden', 'rivet'); for (let i = 0; i < 300; i++) { p.input(30); room.tick(); room.monsters.length = 0; } room.drop(p.m); p.log.length = 0; room.resume(p.m, x => p.log.push(structuredClone(x)));

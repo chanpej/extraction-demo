@@ -23,6 +23,8 @@ export class Monster {
   get chest() { return new THREE.Vector3(this.pos.x, 1.05 * this.def.scale, this.pos.z); }
   get boss() { return this.kind === 'shog'; }
   /** 还没发现任何人：此时可以被暗杀 */
+  /** 巡逻时正在走动 */
+  get roaming() { return this.path.length > 0; }
   get unaware() { return this.state === 'patrol' && this.stunT <= 0; }
   get pouncing() { return this.windT > 0 && this.windK === 'pounce'; }
   /** 听到动静，过去看看 */

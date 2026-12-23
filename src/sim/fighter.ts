@@ -46,6 +46,11 @@ export class Fighter implements Nums {
   get haste() { return this.mods.atk * (1 - this.fury * 0.08) * (this.rageT > 0 ? 0.69 : 1) * (this.hunting ? 0.85 : 1); }
 
   /** 用碰撞控制器移动一段位移 */
+  /** 贴地行走。物理引擎偶尔会把平地当成障碍，让人顿一下：没走够时抬高几厘米重走这一步，再落回地面；真撞上墙时两次都走不动 */
+  private walk(dx: number, dy: number, dz: number) {
+    const x = this.pos.x, y = this.pos.y, z = this.pos.z, was = this.grounded, m = { ...this.slide(dx, dy, dz) }, want = Math.hypot(dx, dz), got = Math.hypot(m.x, m.z); if (!was || dy > 0 || want < 1e-3 || got > want * 0.98) return m;
+    const x1 = this.pos.x, y1 = this.pos.y, z1 = this.pos.z; this.teleport(x, y + 0.06, z); const r = { ...this.slide(dx, 0, dz) }, far = Math.hypot(r.x, r.z) > got + want * 0.02; if (!far) this.teleport(x1, y1 + 0.001, z1); const d = this.slide(0, far ? dy - 0.06 : -0.001, 0); return far ? { x: r.x, y: r.y + d.y + 0.06, z: r.z } : m;
+  }
   private slide(dx: number, dy: number, dz: number) { this.kcc.computeColliderMovement(this.col, { x: dx, y: dy, z: dz }, RAPIER.QueryFilterFlags.EXCLUDE_KINEMATIC); const m = this.kcc.computedMovement(); this.teleport(this.pos.x + m.x, this.pos.y + m.y, this.pos.z + m.z); return m; }
 
   step(c: Cmd): StepResult {
@@ -85,7 +90,7 @@ export class Fighter implements Nums {
       const dx = w.x - this.vel.x, dz = w.z - this.vel.z, l = Math.hypot(dx, dz), grip = this.grounded ? (moving ? PLAYER.accel : PLAYER.brake) : this.jetT > 0 ? 5 : moving ? 8 : 0.6, k = Math.min(1, (Math.max(grip, this.grounded ? l * 6.5 : 0) * STEP) / Math.max(l, 1e-4)); this.vel.x += dx * k; this.vel.z += dz * k; this.vel.y -= PLAYER.gravity * STEP;
       if (this.swingT > 0 && h.melee && this.grounded) { const f = this.forward().setY(0).normalize(), go = moving ? 16 : 9; this.vel.x += f.x * go * STEP; this.vel.z += f.z * go * STEP; } // 挥砍时身体前送
     }
-    const want = this.vel.y * STEP, mv = this.slide(this.vel.x * STEP, want, this.vel.z * STEP); this.grounded = this.kcc.computedGrounded() && this.vel.y <= 0.01;
+    const want = this.vel.y * STEP, mv = this.walk(this.vel.x * STEP, want, this.vel.z * STEP); this.grounded = this.kcc.computedGrounded() && this.vel.y <= 0.01;
     if (this.grounded) { if (!was && fall < -3) { out.landed = -fall; this.landT = fall < -8 ? 0.4 : 0.1; } if (this.moveK === 0) this.vel.y = -1; this.airJ = 0; this.jetT = 0; } else if (this.vel.y > 0 && mv.y < want * 0.3) this.vel.y = 0;
     if (this.grounded && this.padCd <= 0) for (const p of this.world.pads) if (Math.hypot(p.x - this.pos.x, p.z - this.pos.z) < 1.1 && Math.abs(p.y - this.pos.y) < 0.5) { this.vel.set(p.vx, p.vy, p.vz); this.grounded = false; this.padCd = 0.5; this.moveK = 0; out.pad = true; }
 
