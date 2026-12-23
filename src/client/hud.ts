@@ -20,7 +20,7 @@ export const cell = (id: string, attr = '', extra = '') => { const d = ITEMS[id]
 
 export interface HudState { me: SelfState | null; f: Fighter; hero: HeroId; left: number; threat: number; ping: number; prompt: string; pending: number; bag: Item[]; cap: number; objective: string; open: boolean; lit: boolean; curse: number; sneak: boolean; watched: boolean; relic: string | null; lv: number }
 interface Num { el: HTMLElement; p: THREE.Vector3; t: number; dx: number }
-export interface Blip { x: number; z: number; c: string; s?: number; edge?: boolean; label?: string }
+export interface Blip { x: number; z: number; c: string; s?: number; edge?: boolean; label?: string; /** 撤离点：用专门的徽记画在最上层，note 只在大地图上显示 */ exit?: { open: boolean; note: string } }
 
 export class Hud {
   private buff = ''; private selfMk = ''; private styles = new Map<string, string>(); private hitT = 0; private hurtT = 0; private nums: Num[] = []; private tags = new Map<string, HTMLElement>(); private used = new Set<string>(); private map = $<HTMLCanvasElement>('minimap').getContext('2d')!; private bigMap = false; private bannerT = 0; private lastHp = 0; private beatT = 0; hurtK = 0; heartbeat: () => void = () => {};
@@ -81,9 +81,21 @@ export class Hud {
   minimap(src: HTMLCanvasElement, x: number, z: number, yaw: number, blips: Blip[], places: readonly { n: string; x: number; z: number }[]) {
     const g = this.map, S = g.canvas.width, k = src.width / (HALF * 2), zoom = this.bigMap ? S / src.width : (S / 2 / 46) / k, rot = this.bigMap ? 0 : yaw; g.save(); g.clearRect(0, 0, S, S); if (!this.bigMap) { g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 2, 0, 7); g.clip(); } g.fillStyle = '#1a1510e0'; g.fillRect(0, 0, S, S); g.translate(S / 2, S / 2); g.rotate(rot); g.scale(zoom, zoom); if (!this.bigMap) g.translate(-(x + HALF) * k, -(z + HALF) * k); else g.translate(-src.width / 2, -src.width / 2); g.drawImage(src, 0, 0); g.restore();
     const at = (bx: number, bz: number) => { if (this.bigMap) return { x: (bx + HALF) * k * zoom, y: (bz + HALF) * k * zoom, far: false }; const dx = (bx - x) * k * zoom, dz = (bz - z) * k * zoom, c = Math.cos(rot), s = Math.sin(rot); let px = dx * c - dz * s, py = dx * s + dz * c; const l = Math.hypot(px, py), m = S / 2 - 12, far = l > m; if (far) { px *= m / l; py *= m / l; } return { x: px + S / 2, y: py + S / 2, far }; };
-    for (const b of blips) { const p = at(b.x, b.z); if (p.far && !b.edge) continue; const r = (b.s ?? 4) * (this.bigMap ? 1.6 : 1); g.fillStyle = b.c; g.strokeStyle = '#0008'; g.lineWidth = 1.5; g.beginPath(); g.arc(p.x, p.y, r, 0, 7); g.fill(); g.stroke(); if (b.label) { g.fillStyle = '#1a1208'; g.font = `700 ${r * 1.5}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(b.label, p.x, p.y + 0.5); } }
+    for (const b of blips) { if (b.exit) continue; const p = at(b.x, b.z); if (p.far && !b.edge) continue; const r = (b.s ?? 4) * (this.bigMap ? 1.6 : 1); g.fillStyle = b.c; g.strokeStyle = '#0008'; g.lineWidth = 1.5; g.beginPath(); g.arc(p.x, p.y, r, 0, 7); g.fill(); g.stroke(); if (b.label) { g.fillStyle = '#1a1208'; g.font = `700 ${r * 1.5}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(b.label, p.x, p.y + 0.5); } }
     if (this.bigMap) { g.font = '700 18px "Noto Serif SC","Songti SC",SimSun,serif'; g.textAlign = 'center'; g.fillStyle = '#f0e4c8'; g.strokeStyle = '#000b'; g.lineWidth = 4; for (const q of places) { const c = at(q.x, q.z); g.strokeText(q.n, c.x, c.y); g.fillText(q.n, c.x, c.y); } }
-    const p = this.bigMap ? at(x, z) : { x: S / 2, y: S / 2 }; g.save(); g.translate(p.x, p.y); g.rotate(this.bigMap ? -yaw : 0); g.fillStyle = '#fff'; g.beginPath(); g.moveTo(0, -8); g.lineTo(6, 7); g.lineTo(0, 3.5); g.lineTo(-6, 7); g.fill(); g.restore(); if (!this.bigMap) { g.strokeStyle = '#a8895870'; g.lineWidth = 2; g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 2, 0, 7); g.stroke(); }
+    for (const b of blips) if (b.exit) this.exit(b, at(b.x, b.z), S);
+    const p = this.bigMap ? at(x, z) : { x: S / 2, y: S / 2 }; g.save(); g.translate(p.x, p.y); g.rotate(this.bigMap ? -yaw : 0); if (this.bigMap) { g.scale(1.7, 1.7); g.strokeStyle = '#000c'; g.lineWidth = 3; } g.fillStyle = '#fff'; g.beginPath(); g.moveTo(0, -8); g.lineTo(6, 7); g.lineTo(0, 3.5); g.lineTo(-6, 7); g.closePath(); if (this.bigMap) g.stroke(); g.fill(); g.restore(); if (!this.bigMap) { g.strokeStyle = '#a8895870'; g.lineWidth = 2; g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 2, 0, 7); g.stroke(); }
+  }
+
+  /** 撤离点徽记：没开放是深底绿圈，开放后整个变亮绿并向外扩散；超出小地图时用尖角指出方向 */
+  private exit(b: Blip, p: { x: number; y: number; far: boolean }, S: number) {
+    const g = this.map, big = this.bigMap, { open, note } = b.exit!, r = big ? 19 : 12, green = open ? '#5cf0a0' : '#62b88a'; g.save(); g.translate(p.x, p.y);
+    if (open) { const k = (performance.now() / 1400) % 1; g.globalAlpha = 1 - k; g.strokeStyle = green; g.lineWidth = big ? 4 : 2.5; g.beginPath(); g.arc(0, 0, r * (1 + k * 0.9), 0, 7); g.stroke(); g.globalAlpha = 1; }
+    if (p.far) { g.save(); g.rotate(Math.atan2(p.y - S / 2, p.x - S / 2)); g.fillStyle = green; g.beginPath(); g.moveTo(r + 6, 0); g.lineTo(r - 2, -6); g.lineTo(r - 2, 6); g.fill(); g.restore(); }
+    g.beginPath(); g.arc(0, 0, r, 0, 7); g.strokeStyle = '#000c'; g.lineWidth = big ? 8 : 5; g.stroke(); g.fillStyle = open ? green : '#0c2419'; g.fill(); g.strokeStyle = open ? '#eafff2' : green; g.lineWidth = big ? 3.5 : 2.5; g.stroke();
+    g.fillStyle = open ? '#06281a' : '#b8f5d2'; g.font = `800 ${r * 1.3}px "Segoe UI",sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(b.label ?? '', 0, 1);
+    if (big) { const side = p.x > S / 2 ? -1 : 1, name = `撤离点 ${b.label}`, x = side * (r + 10); g.font = '700 21px "Microsoft YaHei",sans-serif'; const w = g.measureText(name).width; g.font = '600 17px "Microsoft YaHei",sans-serif'; const W = Math.max(w, g.measureText(note).width) + 18; g.fillStyle = '#07140ee0'; g.fillRect(side > 0 ? x : x - W, -27, W, 54); g.fillStyle = green; g.fillRect(side > 0 ? x : x - 3, -27, 3, 54); g.textAlign = side > 0 ? 'left' : 'right'; g.fillText(note, x + side * 10, 14); g.fillStyle = '#eafff2'; g.font = '700 21px "Microsoft YaHei",sans-serif'; g.fillText(name, x + side * 10, -11); }
+    g.restore();
   }
 
   private htmls = new Map<string, string>();

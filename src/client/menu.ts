@@ -71,7 +71,7 @@ export class Menu {
   /** 能发给朋友的邀请链接；服务器没对局域网开放时没有 */
   invites(): string[] { const q = this.room ? `/?room=${this.room.code}` : ''; return atHome() ? (this.rooms?.lan ?? []).map(u => u + q) : [location.origin + q]; }
   /** 朋友该打开的网址 */
-  private lan() { const r = this.rooms, urls = this.invites(); return !r ? '' : urls.length ? `<p>同一局域网的朋友，在浏览器打开 ${urls.map(u => `<button class="url" data-act="copyUrl" data-i="${esc(u)}" title="点击复制">${esc(u)}</button>`).join(' 或 ')}</p><small class="dim">打不开？主机的 Windows 防火墙要允许 Node.js 通过当前网络（专用或公用）。</small>` : r.open ? '' : '<p class="dim">现在只有这台电脑能进入。想让朋友加入：关掉黑色的服务器窗口，直接双击 <b>start-game.cmd</b> 重新启动。</p>'; }
+  private lan() { const r = this.rooms, urls = this.invites(); return !r ? '' : urls.length ? `<p>同一局域网的朋友，在浏览器打开 ${urls.map(u => `<button class="url" data-act="copyUrl" data-i="${esc(u)}" title="点击复制">${esc(u)}</button>`).join(' 或 ')}</p><small class="dim">打不开？主机的 Windows 防火墙要允许 Node.js 通过当前网络（专用或公用）。</small>` : r.open ? '<p class="dim">没找到这台电脑的局域网地址，朋友暂时进不来。请检查 Wi-Fi 或网线是否连好。</p>' : '<p class="dim">现在只有这台电脑能进入。想让朋友加入：关掉所有黑色的服务器窗口，直接双击 <b>start-game.cmd</b> 重新启动。</p>'; }
   /** 联机大厅：房间列表每隔一会儿自动刷新 */
   private net() {
     const r = this.rooms; if (!r) return '<section><p class="dim">正在寻找房间…</p></section>';

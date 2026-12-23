@@ -9,7 +9,7 @@ import { listen, setDread, setHeat, sfx } from './audio';
 import { Ears } from './ears';
 import type { Conn } from './conn';
 import { OrbView, rims, type Fx } from './fx';
-import { $, Hud, esc, type Blip } from './hud';
+import { $, Hud, clock, esc, type Blip } from './hud';
 import { EMPTY, TIER_COLOR, lootModel } from './loot';
 import { FREE, type Hold } from './moves';
 import { MOON_DIR } from './palette';
@@ -302,7 +302,7 @@ export class Match {
   }
   private drawHud(dt: number, cam: THREE.PerspectiveCamera, hud: Hud) {
     const f = this.f, p = f.pos, blips: Blip[] = [], elapsed = MATCH.time - this.left, open = elapsed >= MATCH.extractOpen, dist = (x: number, z: number) => Math.round(Math.hypot(x - p.x, z - p.z)); for (const b of this.boxes) if (!b.info.empty && (b.info.tier >= 2 || b.info.kind) && dist(b.info.p[0], b.info.p[2]) < 50) blips.push({ x: b.info.p[0], z: b.info.p[2], c: css(TIER_COLOR[b.info.tier]), s: b.info.kind === 2 ? 6 : 3, edge: b.info.kind === 2 });
-    if (!this.s.drill) this.s.ext.forEach((e, i) => { hud.tag(`x${i}`, new THREE.Vector3(e.x, 3, e.z), cam, open ? 'ext' : 'ext off', `<i>⚓</i>撤离点 ${'ABC'[i]}<br>${open ? `${dist(e.x, e.z)} 米` : '未开放'}`, true); blips.push({ x: e.x, z: e.z, c: open ? '#7fd0a0' : '#8a8270', s: 8, edge: true, label: 'ABC'[i] }); });
+    if (!this.s.drill) this.s.ext.forEach((e, i) => { hud.tag(`x${i}`, new THREE.Vector3(e.x, 3, e.z), cam, open ? 'ext' : 'ext off', `<i>⚓</i>撤离点 ${'ABC'[i]}<br>${open ? '' : '未开放 · '}${dist(e.x, e.z)} 米`, true); blips.push({ x: e.x, z: e.z, c: '', edge: true, label: 'ABC'[i], exit: { open, note: open ? `已开放 · ${dist(e.x, e.z)} 米` : `${clock(MATCH.extractOpen - elapsed)} 后开放 · ${dist(e.x, e.z)} 米` } }); });
     if (this.rumor) { const q = this.rumor, d = ITEMS[q.id]; hud.tag('rumor', new THREE.Vector3(q.x, 1.8, q.z), cam, 'rumor', `<i>${d.icon}</i>传闻：${d.name}<br>${dist(q.x, q.z)} 米`, true); blips.push({ x: q.x, z: q.z, c: '#a874e8', s: 7, edge: true, label: '?' }); }
     for (const d of this.drops) { hud.tag(`d${d.x}${d.z}`, new THREE.Vector3(d.x, 3, d.z), cam, 'drop', `<i>☄</i>降临 ${Math.max(0, Math.ceil(d.eta - d.t))} 秒<br>${dist(d.x, d.z)} 米`, true); blips.push({ x: d.x, z: d.z, c: '#50e0b0', s: 7, edge: true, label: '!' }); } for (const b of this.boxes) if (b.info.kind === 2 && !b.info.empty) hud.tag(`d${b.info.id}`, b.pos.clone().setY(3), cam, 'drop', `<i>☄</i>星之祭品<br>${dist(b.pos.x, b.pos.z)} 米`, true);
     for (const [id, x, z] of this.marks) { hud.tag(`m${id}`, new THREE.Vector3(x, 2.6, z), cam, 'bounty', `<i>👁</i>贪婪者<br>${dist(x, z)} 米`, true); blips.push({ x, z, c: '#e0a84a', s: 6, edge: true, label: '£' }); }

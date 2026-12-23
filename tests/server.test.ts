@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { attachGameServer } from '../server/attach';
 import { isLocal, lanUrls } from '../server/lan';
+import { TAG, holder } from '../server/port';
 import { Store } from '../server/store';
 import { applyOp, beginRaid, endRaid, newProfile, sanitize } from '../src/sim/profile';
 import type { C2S, S2C } from '../src/sim/protocol';
@@ -40,7 +41,12 @@ describe('真实连接', () => {
   it('局域网地址：只给真实内网地址，公网访客看不到', () => {
     const at = (address: string) => ({ address: () => ({ address, port: 8080, family: 'IPv4' }) }) as unknown as Server, ip = (address: string, internal = false) => ({ address, family: 'IPv4', internal }) as never, nets = { 'vEthernet (WSL)': [ip('172.20.0.1')], WLAN: [ip('192.168.31.5')], VPN: [ip('198.18.0.1')], 蓝牙: [ip('169.254.1.2')], lo: [ip('127.0.0.1', true)] };
     expect(lanUrls(at('0.0.0.0'), nets)).toEqual(['http://192.168.31.5:8080', 'http://172.20.0.1:8080']); expect(lanUrls(at('127.0.0.1'), nets)).toEqual([]);
+    expect(lanUrls(at('0.0.0.0'), { 以太网: [ip('59.66.1.2')], VPN: [ip('198.18.0.1')], 蓝牙: [ip('169.254.1.2')] })).toEqual(['http://59.66.1.2:8080']); // 校园网
     const req = (remoteAddress: string, headers = {}) => ({ socket: { remoteAddress }, headers }) as never; expect(isLocal(req('::ffff:192.168.31.9'))).toBe(true); expect(isLocal(req('127.0.0.1'))).toBe(true); expect(isLocal(req('8.8.8.8'))).toBe(false); expect(isLocal(req('127.0.0.1', { 'x-forwarded-for': '8.8.8.8' }))).toBe(false);
+  });
+  it('启动前认得出端口上是谁：没人、别的程序、旧版或新版的游戏窗口', async () => {
+    const on = async (f: Parameters<typeof createServer>[1]) => { const h = createServer(f as never); await new Promise<void>(r => h.listen(0, '127.0.0.1', r)); const p = (h.address() as AddressInfo).port, x = await holder(p); h.closeAllConnections(); await new Promise(r => h.close(r)); return [x, await holder(p)]; };
+    expect(await on((_, r) => { r.end('hi'); })).toEqual([{ k: 'other' }, { k: 'free' }]); expect((await on((_, r) => { r.end('ok'); }))[0]).toEqual({ k: 'game', version: '', lan: false }); expect((await on((_, r) => { r.writeHead(200, { [TAG]: '3.2.1 lan' }).end('ok'); }))[0]).toEqual({ k: 'game', version: '3.2.1', lan: true });
   });
   it('快速匹配把两人放进同一房间', async () => { const a = new C(tok('4')), b = new C(tok('5')); await a.until('profile'); await b.until('profile'); a.tx({ t: 'quick' }); await a.until('joined'); b.tx({ t: 'quick' }); await b.until('joined'); expect(a.got('joined')[0].code).toBe(b.got('joined')[0].code); expect(b.got('lobby').at(-1)!.auto).toBeGreaterThan(0); a.ws.close(); b.ws.close(); });
   it('同一账号在别处登录会踢掉旧窗口；刷屏断开；伪造令牌无效', async () => { const a = new C(tok('6')); await a.until('profile'); const b = new C(tok('6')); await b.until('profile'); await wait(50); expect(a.code).toBe(4001); for (let i = 0; i < 700; i++) b.tx({ t: 'ping', c: i }); await wait(200); expect(b.code).toBe(1008); const c = new C('../../etc'); await wait(150); expect(c.got('profile')).toHaveLength(0); c.ws.close(); });
