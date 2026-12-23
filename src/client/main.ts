@@ -15,7 +15,7 @@ import { Ears } from './ears';
 import { Fx } from './fx';
 import { $, Hud, show, text } from './hud';
 import { Match, samples, type Kit } from './match';
-import { Menu, type Tab } from './menu';
+import { Menu, atHome, type Tab } from './menu';
 import { setDetail } from './kit';
 import { setLoot } from './loot';
 import { lodReady } from './lod';
@@ -42,7 +42,7 @@ class App {
   constructor(canvas: HTMLCanvasElement, assets: Assets) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }); this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap; this.renderer.shadowMap.autoUpdate = false; this.renderer.autoClear = false; this.camera.rotation.order = 'YXZ';
     this.stage = new Stage(new World(), this.renderer, assets, weakGpu()); this.fx = new Fx(this.stage.scene, this.stage.glow, this.stage.dot); this.view = new ViewModel(this.stage.env); this.post = new Post(this.renderer, assets.tex.sand.c);
-    this.joinCode = new URLSearchParams(location.search).get('room'); if (weakGpu()) { this.autoQ = this.baseQ = 'medium'; this.dprK = this.baseK = Math.min(1, Math.sqrt(1.02e6 / (innerWidth * innerHeight * Math.min(devicePixelRatio, 1) ** 2))); } this.applyQuality(); this.warm = ([...HERO_IDS, ...MONSTER_IDS] as const).map(k => makeBody(k)); this.warm[0].setRim(true, true); /* 队友的蓝色描边也要提前编译 */ performance.mark('stage'); this.spare = samples(this.stage.dot); this.post.tone();  addEventListener('resize', () => this.resize()); this.events(); setVolume(settings.fx, settings.music);
+    this.joinCode = new URLSearchParams(location.search).get('room') ?? this.recall(); if (weakGpu()) { this.autoQ = this.baseQ = 'medium'; this.dprK = this.baseK = Math.min(1, Math.sqrt(1.02e6 / (innerWidth * innerHeight * Math.min(devicePixelRatio, 1) ** 2))); } this.applyQuality(); this.warm = ([...HERO_IDS, ...MONSTER_IDS] as const).map(k => makeBody(k)); this.warm[0].setRim(true, true); /* 队友的蓝色描边也要提前编译 */ performance.mark('stage'); this.spare = samples(this.stage.dot); this.post.tone();  addEventListener('resize', () => this.resize()); this.events(); setVolume(settings.fx, settings.music);
     this.conn = new Conn(m => this.receive(m), (on, msg) => { text('net', msg); show('net', !on); if (!on && this.match) { this.match.dispose(); this.match = null; this.toMenu(); } }); this.kit = { ears: new Ears($<HTMLCanvasElement>('ears')), stage: this.stage, fx: this.fx, view: this.view, hud: this.hud, camera: this.camera, canvas, conn: this.conn };
   }
 
@@ -65,22 +65,24 @@ class App {
   private get topK() { return this.autoQ === 'high' ? 1 : Math.max(this.baseK, 0.85); }
 
   // ---------- 消息 ----------
-  private toast(m: string) { const e = $('toast'); e.textContent = m; e.classList.add('on'); this.toastT = 2.8; }
+  private toast(m: string) { const e = $('toast'); e.textContent = m; e.classList.add('on'); this.toastT = m.length > 24 ? 5.5 : 2.8; }
   private receive(m: S2C) {
     if (!this.ready) { this.early.push(m); return; } // 场景还没准备好，先存着
     const u = this.menu;
     switch (m.t) {
       case 'error': this.toast(m.m); sfx.deny(); return;
-      case 'profile': { const first = !u.p; u.p = m.p; this.setHero(); if (first) { this.toMenu(); $('loading').classList.add('done'); performance.mark('ready'); setTimeout(() => $('loading').remove(), 700); if (this.joinCode && !this.match) { this.conn.send({ t: 'join', code: this.joinCode }); this.joinCode = null; } } u.render(); return; }
-      case 'joined': u.room = m.kind === 'solo' ? null : { code: m.code, kind: m.kind }; u.lobby = null; u.tab = m.kind === 'solo' ? 'play' : 'net'; if (m.kind !== 'solo') this.conn.send({ t: 'rooms' }); if (m.kind !== 'solo') history.replaceState(null, '', this.link(m.code)); return;
-      case 'left': u.room = null; u.lobby = null; history.replaceState(null, '', this.link('')); u.render(); return;
+      case 'profile': { const first = !u.p; u.p = m.p; this.setHero(); if (first) { this.toMenu(); $('loading').classList.add('done'); performance.mark('ready'); setTimeout(() => $('loading').remove(), 700); if (this.joinCode && !this.match) { this.conn.send({ t: 'join', code: this.joinCode }); this.joinCode = null; this.recall(''); } } u.render(); return; }
+      case 'joined': u.room = m.kind === 'solo' ? null : { code: m.code, kind: m.kind }; u.lobby = null; u.tab = m.kind === 'solo' ? 'play' : 'net'; if (m.kind !== 'solo') this.conn.send({ t: 'rooms' }); if (m.kind !== 'solo') { history.replaceState(null, '', this.link(m.code)); this.recall(m.code); } return;
+      case 'left': this.recall(''); u.room = null; u.lobby = null; history.replaceState(null, '', this.link('')); u.render(); return;
       case 'rooms': u.rooms = m; if (!this.match && u.tab === 'net') u.render(); return;
       case 'lobby': u.lobby = m; if (!this.match) u.render(); return;
       case 'start': this.match?.dispose(); this.watching = false; this.match = new Match(this.kit, m); this.match.onOver = o => { if (this.match!.drill) { this.endMatch(); return; } this.menu.result(o, this.match!.solo, !this.match!.solo && !!u.lobby?.members.some(x => !x.you && x.state === 'alive')); show('result', true); show('hud', false); }; $('tips').classList.toggle('hidden', (u.p?.raids ?? 9) > 3); this.match.onPause = v => { show('pause', v); if (v) { const m = this.match!; text('pauseT', m.solo ? '已暂停' : '对局仍在进行'); $('quitBtn').innerHTML = m.drill ? '<b>离开训练场</b><small>按住 1 秒</small>' : '<b>放弃行动</b><small>按住 1 秒 · 携带的一切都会丢失</small>'; $('pauseKeys').innerHTML = KEYS.map(([k, n]) => `<span>${k.split(' ').map(x => `<kbd class="cap">${x}</kbd>`).join('')}</span><span>${n}</span>`).join(''); $('pauseSet').innerHTML = u.set(); } }; for (const i of ['menu', 'result', 'pause']) show(i, false); show('hud', true); if (Object.assign(window, {}) && import.meta.env.DEV) (window as unknown as Record<string, unknown>).__match = this.match; return;
       default: this.match?.receive(m);
     }
   }
-  private link(code: string) { const q = new URLSearchParams(location.search); if (code) q.set('room', code); else q.delete('room'); const s = q.toString(); return location.pathname + (s ? `?${s}` : ''); }
+  /** 记住所在的房间，刷新网页后自动回去 */
+  private recall(code?: string) { try { if (code) sessionStorage.setItem('fog-harbor-room', code); else if (code === '') sessionStorage.removeItem('fog-harbor-room'); return sessionStorage.getItem('fog-harbor-room'); } catch { return null; } }
+  private link(code: string) { const q = new URLSearchParams(location.search); if (code && !atHome()) q.set('room', code); /* 主机的地址栏是 localhost，带上房间号会被误当成邀请链接 */ else q.delete('room'); const s = q.toString(); return location.pathname + (s ? `?${s}` : ''); }
   private toMenu() { for (const i of ['hud', 'result', 'pause', 'panel', 'choose']) show(i, false); show('menu', true); this.menu.render(); setHeat(0); }
   private endMatch() { this.match?.dispose(); this.match = null; this.watching = false; this.toMenu(); }
 
@@ -94,7 +96,7 @@ class App {
     switch (a) {
       case 'tab': u.tab = i as Tab; if (i === 'net') c.send({ t: 'rooms' }); u.render(); break; case 'enter': c.send({ t: 'join', code: i }); break; case 'side': c.send({ t: 'side', n }); break; case 'open': this.opts({ open: i === '1' }); break; case 'copyUrl': this.copy(i, '网址已复制，发给朋友吧'); break; case 'hero': this.op({ k: 'hero', id: i as never }); break; case 'diff': u.setDiff(n); u.render(); break;
       case 'solo': c.send({ t: 'solo', diff: u.diff, mate: u.mate || null }); break; case 'mate': u.setMate(i as never); u.render(); break; case 'drill': c.send({ t: 'solo', diff: u.diff, drill: true }); break; case 'quick': c.send({ t: 'quick' }); break; case 'create': c.send({ t: 'create' }); break; case 'leave': c.send({ t: 'leave' }); break; case 'start': c.send({ t: 'start' }); break; case 'mode': this.opts({ mode: i as Mode }); break; case 'bots': this.opts({ bots: n }); break; case 'rdiff': this.opts({ diff: n }); break;
-      case 'copy': { const home = /^(localhost|127\.|\[::1)/.test(location.hostname) ? u.rooms?.lan[0] ?? location.origin : location.origin; /* 发给朋友的不能是 localhost */ this.copy(`${home}${location.pathname}?room=${u.room?.code ?? ''}`, '邀请链接已复制'); break; }
+      case 'copy': { const url = u.invites()[0]; if (url) this.copy(url, `已复制 ${url}`); else { c.send({ t: 'rooms' }); this.toast('服务器没有对局域网开放，朋友进不来。请关掉所有黑色窗口，重新双击 start-game.cmd'); sfx.deny(); } break; }
       case 'rename': { const s = prompt('输入新的昵称（最多 12 个字）', u.p?.name ?? ''); if (s) this.op({ k: 'name', name: s }); break; }
       case 'stash': if (right) { sfx.pick(); this.op({ k: 'sell', i: n }); } else if (u.p && ITEMS[u.p.stash[n]]?.kind === 'loot') this.toast('这件物品只能出售（右键）'); else this.op({ k: 'equip', i: n }); break;
       case 'sellLoot': sfx.rare(); this.op({ k: 'sellLoot' }); break; case 'unequip': this.op({ k: 'unequip', slot: d.slot as never, i: n }); break; case 'buy': sfx.pick(); this.op({ k: 'buy', id: i }); break; case 'talent': sfx.level(); this.op({ k: 'talent', id: i as never }); break; case 'respec': this.op({ k: 'respec' }); break;
